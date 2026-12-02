@@ -31,6 +31,8 @@ UI/SD operations stay on the dispatcher thread; acquisition and decoding run off
 
 Continuous scanning is the default. Turning it off enables a 30-second attempt, with an explicit no-result message. Auto resume is separately configurable and defaults off. When enabled, the result remains for three seconds, then scanning resumes unless Actions or Back interrupts it.
 
+Version1.4 starts a normal scan immediately after GUI/storage initialization when **Scan on launch** is On (the default). Back cancels to home rather than exiting. Turning the setting Off persists through the separate scanner configuration and opens home on subsequent launches. Hardware retesting of the cat with1.3/1.4 is deferred; startup/UI checks do not establish a restored physical read.
+
 Duplicate suppression compares the last chip identity, not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. Animation communicates activity only, never signal strength or distance.
 
 ## Storage format and limits
@@ -46,7 +48,7 @@ The app stores settings, profiles and history together in `/ext/apps_data/pet_ch
 | First/last seen | Device RTC timestamps; unknown values remain zero/explicitly unknown. |
 | Settings | Ten boolean options, saved with the database. |
 
-Scanner configuration stays separate in versioned `PSC1` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Modes0..4 remain readable; a missing file defaults to firmware mode0. Corrupt settings stay preserved/RAM-only. The saved mode selects only the Advanced test strategy; Scan Pet always uses uninterrupted firmware125. PET1 profiles/history and PLR1 learning remain unchanged.
+Scanner configuration stays separate in versioned `PSC2` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Modes0..4 remain readable; a missing file defaults to firmware mode0 and Scan on launch On. Legacy `PSC1` settings migrate with launch scanning On and retain strategy, dwell and Diagnostics. `PSC2` stores launch scanning in its final payload byte, covered by the checksum. Corrupt settings stay preserved/RAM-only. The saved strategy selects only the Advanced test; launch/Scan Pet always use uninterrupted firmware125. PET1 profiles/history and PLR1 learning are unchanged.
 
 ## Scanner settings and diagnostics
 

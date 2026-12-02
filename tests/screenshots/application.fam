@@ -1,0 +1,11 @@
+App(
+    appid="pet_chip_docs",
+    name="Pet Chip Screenshots",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="pet_chip_reader_app",
+    requires=["gui", "storage", "notification"],
+    stack_size=4096,
+    fap_category="Tools",
+    fap_description="Documentation-only synthetic profile views. No RF reads.",
+    sources=["*.c"],
+)

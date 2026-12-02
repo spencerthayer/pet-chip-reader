@@ -1,49 +1,157 @@
 # Screens and controls
 
-![Illustrated scanning, result and actions screens](ui.svg)
+Pet Chip v1.4 starts scanning when opened. **Scan on launch** defaults to **On**; press **Back** from that initial scan to reach home. Turn the setting Off to open at home next time.
 
-Illustrations of the128x64 layout, not device screenshots. The example ID is synthetic. Actual fonts and layout require device inspection.
+## About these screenshots
 
-## Scan and result
+All 20 images below are actual Flipper device captures of a **documentation-only build**, using synthetic pet **Milo** and chip ID **`985000000000123`**. The documentation build uses a separate data directory and must not change production pet records. These are UI examples, not new physical-tag tests or proof of a successful v1.3/v1.4 RF read. The deferred v1.3 cat retest remains deferred.
 
-Home offers **Scan Pet**, **Saved Pets**, **History**, **Settings**, and **Help / storage status**. Use Up/Down and OK. Back returns; Back at home exits.
+Tap any image to open its full-size PNG. The Flipper display is 128 by 64 pixels; long menus and text continue below the captured viewport.
 
-Scan Pet starts uninterrupted firmware 125 kHz reading. Saved strategies and learned preferences do not redirect it. Animation and elapsed time show activity, not proximity. Hold still for at least three seconds per position; move slowly between stops. Left/Back cancels and Right restarts. Continuous off limits the whole attempt to 30 seconds.
+## Home, scanning and results
 
-Adaptive Auto Detect and native readers are opt-in Advanced tests. They can switch frequencies and restart decoder state; they are not the normal scan path after the reported 1.2 reading regression.
+| Screen | Device capture |
+| --- | --- |
+| Home | [<img src="../assets/readme/screens/home.png" width="384" alt="Home menu">](../assets/readme/screens/home.png) |
+| Scan | [<img src="../assets/readme/screens/scan.png" width="384" alt="Scanning with Cancel and Restart">](../assets/readme/screens/scan.png) |
+| Result | [<img src="../assets/readme/screens/result.png" width="384" alt="Synthetic Milo detection result">](../assets/readme/screens/result.png) |
+| Result actions | [<img src="../assets/readme/screens/actions.png" width="384" alt="Detected chip actions menu">](../assets/readme/screens/actions.png) |
 
-Blue LED means scanning. Yellow means coarse activity or a decoder-accepted frame, neither a fully validated identity nor a proximity measurement. Noise may trigger yellow. Green, the C5/E5/G5 melody and250ms vibration occur only after an accepted repeated-frame result. Cancellation/error/switch/exit stops the app-owned blink. Sound/vibration/LED switches and system notification settings apply independently. Raw activity no longer beeps or vibrates.
+Use **Up/Down** to select menu rows and **OK** to open them. Home has five entries:
 
-A validated result shows the complete ID (unless hidden), allocation information and saved name if available. OK opens Details/Actions; Right scans again. Auto resume waits3seconds; open Details/Actions to stop it.
+| Home option | Opens |
+| --- | --- |
+| Scan Pet | Uninterrupted firmware 125 kHz scanning. |
+| Saved Pets | Saved profile list, up to 48 pets. |
+| History | Saved scan observations, newest first, up to 128. |
+| Settings | Scan behavior, notifications, display preferences, exports and Advanced. |
+| Help / storage status | Scanning limits, storage capacity and current storage/unsaved-change status. |
 
-Details scroll through decoded fields, raw bytes and saved profile dates/notes. Temperature is shown only if recognized by the firmware and applicable to the tag. Lookup displays an offline URL and the chip ID for manual use on a phone or computer. It does not send the ID anywhere.
+**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. Animation and elapsed time show activity, not proximity. Continuous scan Off limits the attempt to 30 seconds.
 
-## Profiles, history and settings
+Normal scans, including launch and automatic resume, keep the firmware 125 kHz reader running without frequency switching. Saved strategies and learned preferences never redirect them. Native and adaptive tests are opt-in under Advanced and may interrupt weak reads by restarting decoder state.
 
-Saved Pets opens names or IDs. Each profile shows the ID in large two-line digits; Actions offers details, editing, lookup and confirmed deletion. Deleting a profile also deletes its saved scan observations. History lists recent saved IDs newest first.
+| Feedback | Meaning |
+| --- | --- |
+| Blue LED | Searching. |
+| Yellow LED | Coarse activity or a decoder-accepted frame, not a fully validated identity. Noise can trigger it; it is not a proximity measurement. |
+| Green LED, C5/E5/G5 melody, 250 ms vibration | An identifier passed repeated-frame validation. Independent app and system notification settings apply. |
 
-Settings uses Left/Right to change values; OK cycles a setting or activates an action row. Original switches are saved with the local database; scanner configuration is saved separately. Sound defaults on for new settings; existing saved preferences are retained:
+Raw activity does not beep or vibrate. Cancellation, error, switching and exit stop the app-owned scan blink.
 
-| Option | Default | Effect |
+The result shows the ID, allocation information and saved pet name when their display settings allow it. **OK (Details)** opens the four-item actions menu below, rather than jumping directly into raw fields. **Right (Scan)** scans again; **Back** returns home. Auto resume waits three seconds after a result; opening the actions menu cancels that pending restart.
+
+| Result action | Effect |
+| --- | --- |
+| Details / raw data | Open the scrollable decoded record. |
+| AAHA lookup URL | Show the offline lookup instructions and ID. |
+| Save / open pet profile | Save this observation and open its profile, or open the existing saved profile. Useful when Auto save scans is Off. |
+| Scan again | Start a fresh normal scan. Manual restart permits the last chip again. |
+
+Back from the result actions returns to the result.
+
+## Saved pets, history and decoded details
+
+| Screen | Device capture |
+| --- | --- |
+| Saved Pets | [<img src="../assets/readme/screens/saved-pets.png" width="384" alt="Saved pet list with synthetic Milo">](../assets/readme/screens/saved-pets.png) |
+| Profile | [<img src="../assets/readme/screens/profile.png" width="384" alt="Milo profile with large two-line chip ID">](../assets/readme/screens/profile.png) |
+| Profile actions | [<img src="../assets/readme/screens/profile-actions.png" width="384" alt="Five profile actions">](../assets/readme/screens/profile-actions.png) |
+| History | [<img src="../assets/readme/screens/history.png" width="384" alt="Recent saved scans">](../assets/readme/screens/history.png) |
+| Details | [<img src="../assets/readme/screens/details.png" width="384" alt="Scrollable decoded details for the synthetic chip">](../assets/readme/screens/details.png) |
+| Lookup | [<img src="../assets/readme/screens/lookup.png" width="384" alt="Offline AAHA lookup instructions">](../assets/readme/screens/lookup.png) |
+
+Saved Pets lists names when enabled and available, otherwise IDs. Select a pet to see its ID in large two-line digits. **Left (Back)** returns to the list; **Right (Actions)** opens all five profile options:
+
+| Profile action | Effect |
+| --- | --- |
+| Details / dates / notes | Read decoded fields, first/last scan dates and notes. |
+| Edit pet name | Open the name editor, up to 32 characters. |
+| Edit notes | Open the notes editor, up to 96 characters. |
+| AAHA lookup URL | Show manual lookup instructions and the complete ID. |
+| Delete profile + its scans | Ask before removing this profile and every saved observation for it. |
+
+History lists saved IDs newest first. Select an entry to open Details, including **This scan**, the timestamp of that observation. Back returns to History. An empty list displays **No saved profiles** or **No saved scans**.
+
+Details scrolls with Up/Down. It includes **Protocol: FDX-B**, the complete ID with leading zeros when enabled, country/manufacturer allocation, the national number, **Animal** and **Extra-data flag**, extra bytes and raw decoded bytes. Raw bytes are decoded data, not a captured RF frame. Allocation codes of 1000 or greater carry a nonstandard-ID warning. Recognized firmware temperature is shown only for an applicable live result with extra data; it is not a clinical measurement and is not reconstructed from saved profiles/history. Saved records also show first/last dates and notes, with the pet name when enabled.
+
+Lookup shows [AAHA's microchip search URL](https://www.aaha.org/for-veterinary-professionals/microchip-search/) and the complete decimal ID for manual entry on a phone or computer. Keep leading zeros and omit display separators. The Flipper performs no network request. The ID contains no owner contact details, and registry results do not establish ownership.
+
+## Settings
+
+| Screen | Device capture |
+| --- | --- |
+| Settings | [<img src="../assets/readme/screens/settings.png" width="384" alt="Persistent settings menu">](../assets/readme/screens/settings.png) |
+| Advanced | [<img src="../assets/readme/screens/advanced.png" width="384" alt="Advanced scanner settings and diagnostic actions">](../assets/readme/screens/advanced.png) |
+| Diagnostics | [<img src="../assets/readme/screens/diagnostics.png" width="384" alt="Synthetic documentation scan diagnostics">](../assets/readme/screens/diagnostics.png) |
+
+Use **Left/Right** to change a value. **OK** cycles a setting or activates an action row. Changes are saved; a storage error is reported rather than treated as a successful save.
+
+| Setting | Default | Effect |
 | --- | --- | --- |
-| Continuous scan | On | Scan until a validated result or cancellation. Off uses a 30-second attempt. |
-| Auto resume | Off | Restart scanning three seconds after a result. |
-| Suppress duplicates | On | Suppress repeat detection of the last ID during automatic rescans. |
-| Vibration / Sound / LED | On / On / On | Independent detection notification switches. |
-| Auto save scans | On | Save profiles and history on detection. |
-| Show full ID | On | Show full identifier on the result/details screens. |
-| Show decoded fields | On | Show allocation, flags and applicable temperature details. |
-| Show pet names | On | Show saved names where configured. |
-| Advanced / diagnostics | Firmware test strategy | Optional native/adaptive tests and technical controls. |
+| Scan on launch | On | Start a normal scan when the app opens. Off opens home. Back from the initial scan still reaches home. |
+| Continuous scan | On | Scan until a validated result or cancellation. Off limits an attempt to 30 seconds. |
+| Auto resume | Off | Start another normal scan three seconds after a result. |
+| Suppress duplicates | On | Suppress the last ID during automatic rescans. Manual restart allows it again. |
+| Vibration | On | Enable detection vibration. |
+| Sound | On | Enable detection tones. |
+| LED | On | Enable app LED feedback. |
+| Auto save scans | On | Save the detected pet profile and scan observation automatically. |
+| Show full ID | On | Show the complete ID on result, profile and Details screens. |
+| Show decoded fields | On | Show allocation, flags, extra bytes and applicable temperature fields. |
+| Show pet names | On | Show saved names where supported. |
 
-When Diagnostics is enabled before scanning, terminal scan snapshots are saved automatically after hardware cleanup. `diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Existing exports use recoverable replacement and backups. After reopening the app, View scan diagnostics loads the saved validated read, or the latest attempt if none exists. Export with no scan in the current session leaves those files untouched instead of writing an empty session report.
+The original ten boolean preferences remain in the pet database with existing choices retained. **Scan on launch** is stored separately in `scanner.cfg`. Version **PSC2** adds that preference; an older **PSC1** configuration migrates with Scan on launch **On**, retaining its scanner strategy, dwell and Diagnostics preferences. This does not reset profiles or history.
 
-Advanced includes **Scan strategy** (Auto Detect, Firmware125, Native125, Native134.2, Native alternating), **Minimum dwell** (5/10/15seconds), **Diagnostics**, **Run selected strategy**, diagnostic view/export and confirmed **Reset learned preferences**. Setting a strategy affects Run selected strategy, not Scan Pet. Native manual tests show the requested carrier; normal Scan Pet hides radio details.
+The remaining Settings rows are **Advanced / diagnostics**, **Export history**, and **Clear scan history**.
 
-Scanner configuration is a separate versioned file; the original profile/history format is unchanged. Learning is another checksummed file with at most16 accepted results, saved even when profile autosave is off. Reset deletes no pets or history. Corrupt preferences remain preserved/RAM-only until explicitly reset.
+### Advanced / diagnostics
 
-Diagnostics distinguish firmware first-frame callbacks from native per-frame counts; missing CRC-failure/synchronization/RSSI data is unavailable, never zero-confidence or a synthetic quality score. Requested/calculated frequencies are not measurements. Unsupported hardware reports an explicit error. View/export remains under Advanced.
+Advanced contains three settings and four actions:
 
-These display switches are not privacy protection or access controls. Lookup, raw data, names/notes, exports and other screens can still reveal data. Use physical control of the Flipper and SD card to protect records.
+| Setting | Default | Choices and effect |
+| --- | --- | --- |
+| Scan strategy | Firmware 125k | Select one of the five strategies below for Run selected strategy only. |
+| Minimum dwell | 5 seconds | 5, 10 or 15 seconds for adaptive/alternating trials. Accepted frames may receive bounded extra time. |
+| Diagnostics | Off | Capture terminal scan snapshots automatically after hardware cleanup when enabled before a scan. |
 
-**Export history** selects CSV or JSON and displays the output path or error. **Clear scan history** requires confirmation and keeps profiles. **Help / storage status** explains scanning limits, capacity, device-clock dates and unsaved/locked storage status.
+| Strategy label | Reader behavior |
+| --- | --- |
+| Auto Detect | Start with learned settings, or firmware 125 kHz when cold, then try alternatives if unproductive. Experimental and opt-in. |
+| Firmware 125k | Firmware ASKOnly reader at 125000 Hz. |
+| Native 125k | App-owned reader at a requested 125000 Hz. |
+| Native 134.2k | App-owned reader at a requested 134200 Hz. |
+| Native alternating | App-owned reader alternating 125000 and 134200 Hz, starting at 125000 Hz. |
+
+| Advanced action | Effect |
+| --- | --- |
+| Run selected strategy | Start the selected experimental/manual test. The scan screen shows reader and requested carrier. This selection does not change normal Scan Pet. |
+| View scan diagnostics | View current diagnostics, or load the saved validated read after reopening; use the latest attempt if no saved read exists. |
+| Export scan diagnostics | Save the current session's scan report. With no scan in this session, leave existing reports untouched. |
+| Reset learned preferences | Open a confirmation before resetting learned scan order. Profiles and history stay. |
+
+`diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Exports use recoverable replacement and backups. Diagnostics distinguish firmware first-frame callbacks from native per-frame counts. Unavailable CRC-failure, synchronization or RSSI data stays unavailable, not a fabricated zero or quality score. Requested/calculated frequencies are not measurements. Unsupported hardware reports an error.
+
+Learning stores up to 16 accepted reads with IDs and successful scanner settings in a separate checksummed `learning.bin`, even with profile autosave Off. Corrupt preferences remain preserved/RAM-only until explicitly reset. Reset confirmation offers **Left (Cancel)** and **Right (Reset)**; a failed save reports that the reset is only in RAM and old preferences may return after restart.
+
+## Editing, exports and confirmations
+
+| Screen | Device capture |
+| --- | --- |
+| Export | [<img src="../assets/readme/screens/export.png" width="384" alt="CSV and JSON export menu">](../assets/readme/screens/export.png) |
+| Edit name | [<img src="../assets/readme/screens/edit-name.png" width="384" alt="Name editor containing synthetic Milo">](../assets/readme/screens/edit-name.png) |
+| Edit notes | [<img src="../assets/readme/screens/edit-notes.png" width="384" alt="Pet notes editor with synthetic sample text">](../assets/readme/screens/edit-notes.png) |
+| Delete confirmation | [<img src="../assets/readme/screens/confirm-delete.png" width="384" alt="Confirm deletion of a profile and its scans">](../assets/readme/screens/confirm-delete.png) |
+| Clear-history confirmation | [<img src="../assets/readme/screens/confirm-clear.png" width="384" alt="Confirm clearing observations while retaining profiles">](../assets/readme/screens/confirm-clear.png) |
+| Reset-learning confirmation | [<img src="../assets/readme/screens/confirm-reset.png" width="384" alt="Confirm reset of learned scan order">](../assets/readme/screens/confirm-reset.png) |
+| Help / storage status | [<img src="../assets/readme/screens/help.png" width="384" alt="Help and storage status text">](../assets/readme/screens/help.png) |
+
+The name and notes editors use the Flipper's on-screen keyboard. Empty values are allowed. Complete the keyboard's save action to apply the edit and return to the profile; Back leaves without applying the edit. Storage failures are reported, and unsaved changes may remain in RAM.
+
+**Export history** opens **Export CSV** and **Export JSON**. These export local records to `/ext/apps_data/pet_chip_reader/export.csv` or `export.json`, replacing the previous export of that type. The result displays the path or error. IDs and raw bytes are strings; timestamps are device-clock epoch seconds with 0 meaning unknown. Exported names, notes and IDs are private plaintext data.
+
+**Clear scan history** removes all saved observations but keeps profiles. **Delete profile + its scans** removes that pet and all its observations. Both dialogs offer **Left (Cancel)** and **Right (Delete)**; Back also cancels. These deletions cannot be undone. If the replacement cannot be saved, existing records are retained.
+
+**Help / storage status** explains FDX-B-only support (no FDX-A or HDX), close/still scanning, the opt-in native/adaptive tests, 30-second noncontinuous attempts, three-second auto resume, capacities and offline lookup. It also reports storage status and pending RAM changes. Set the Flipper clock before saving observations; an invalid clock produces unknown dates, and correcting the clock does not repair old records.
+
+Production data lives under `/ext/apps_data/pet_chip_reader/`. Back it up before changing firmware, replacing the card or deleting app data. Display switches are not privacy controls. Lookup, raw bytes, notes, exports and other views can still reveal data; protect physical access to the Flipper and SD card.

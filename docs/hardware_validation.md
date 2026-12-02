@@ -26,6 +26,12 @@ The adaptive FAP was installed with SHA256 readback on Momentum development `d3f
 
 Auto diagnostics recorded two firmware125 and two native134200 sessions, interleaved without overlap, no overruns and no initialization/acquisition errors. Native125 also reported zero overruns/errors. After restart/cancel/exit the loader reported no app running. The original saved manual mode,15second dwell and diagnostics setting were restored. Capture activity is not chip evidence. These checks do not establish successful native125 parity, physical frequency, sound amplitude, improved range or resolution of the cat's discrepancy.
 
+### Version 1.4 launch and settings checks
+
+On connected Momentum development `d3f89dfe`, API87.1, production1.4 started scanning immediately from an existing PSC1 configuration. Back cancelled to home. Scan on launch Off persisted in PSC2 and the next launch opened home; setting it On again persisted and the next launch started scanning. Prior strategy/dwell/Diagnostics bytes were retained and the production pet database hash did not change. The terminal scan report showed firmware125, zero switches, zero detections, no initialization/acquisition error and complete cleanup.
+
+Twenty screenshots were captured using a separate documentation-only FAP, synthetic Milo/985000000000123 and an isolated data directory. No RFID worker or detection notifications ran for those captures. Production settings and pet data were unchanged by capture; the documentation FAP was removed afterward. Production1.4 was left installed with Scan on launch On and the loader idle. The cat was unavailable; physical retesting of1.3/1.4 remains deferred.
+
 ## Equipment and safe setup
 
 Use a Flipper Zero f7 running the exact pinned unmodified Momentum firmware, a known-good microSD card, known-good **loose** FDX-B transponders independently identified by a veterinary scanner, an oscilloscope and a non-contact inductive pickup loop. Do not begin with implanted chips. Use a temperature-capable reference chip only if temperature is to be assessed. Do not implant or modify a chip for testing.

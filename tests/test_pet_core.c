@@ -94,19 +94,22 @@ static void test_storage(const char* directory) {
 static void test_scanner_settings(void) {
     PetScannerSettings settings, decoded;
     pet_scanner_settings_init(&settings);
-    assert(settings.mode == 0 && settings.dwell_seconds == 5 && !settings.diagnostics);
+    assert(settings.mode == 0 && settings.dwell_seconds == 5 && !settings.diagnostics && settings.scan_on_launch);
     uint8_t bytes[PET_SCANNER_STORE_SIZE], bad[PET_SCANNER_STORE_SIZE];
     assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
     assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
-    assert(decoded.mode == 0 && decoded.dwell_seconds == 5 && !decoded.diagnostics);
+    assert(decoded.mode == 0 && decoded.dwell_seconds == 5 && !decoded.diagnostics && decoded.scan_on_launch);
     assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes) - 1));
     const uint8_t dwells[] = {5, 10, 15};
     for(unsigned mode = 0; mode <= 4; ++mode) {
         for(unsigned dwell = 0; dwell < sizeof(dwells); ++dwell) {
-            settings = (PetScannerSettings){mode, dwells[dwell], true};
-            assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
-            assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
-            assert(decoded.mode == mode && decoded.dwell_seconds == dwells[dwell] && decoded.diagnostics);
+            for(unsigned startup = 0; startup < 2; ++startup) {
+                settings = (PetScannerSettings){mode, dwells[dwell], true, startup != 0};
+                assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
+                assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
+                assert(decoded.mode == mode && decoded.dwell_seconds == dwells[dwell] &&
+                       decoded.diagnostics && decoded.scan_on_launch == (startup != 0));
+            }
         }
     }
     for(size_t size = 0; size < sizeof(bytes); ++size)
@@ -117,7 +120,7 @@ static void test_scanner_settings(void) {
         assert(!pet_scanner_settings_decode(&decoded, bad, sizeof(bad)));
     }
     const unsigned invalid_offsets[] = {12, 13, 14, 15};
-    const uint8_t invalid_values[] = {5, 2, 2, 1};
+    const uint8_t invalid_values[] = {5, 2, 2, 2};
     for(unsigned i = 0; i < 4; ++i) {
         memcpy(bad, bytes, sizeof(bytes));
         bad[invalid_offsets[i]] = invalid_values[i];
@@ -133,14 +136,17 @@ static void test_scanner_settings(void) {
 
     /* Previously written PSC1 values retain their manual/legacy modes. */
     uint8_t legacy_scanner[16] = {'P','S','C','1',16,0,0,0,0,0,0,0,0,10,1,0};
-    for(uint8_t mode = 0; mode < 4; ++mode) {
+    for(uint8_t mode = 0; mode <= 4; ++mode) {
         legacy_scanner[12] = mode;
         repair_crc(legacy_scanner, sizeof(legacy_scanner));
         assert(pet_scanner_settings_decode(&decoded, legacy_scanner, sizeof(legacy_scanner)));
-        assert(decoded.mode == mode && decoded.dwell_seconds == 10 && decoded.diagnostics);
+        assert(decoded.mode == mode && decoded.dwell_seconds == 10 && decoded.diagnostics && decoded.scan_on_launch);
         assert(pet_scanner_settings_encode(&decoded, bytes, sizeof(bytes)) == sizeof(bytes));
-        assert(!memcmp(bytes, legacy_scanner, sizeof(bytes)));
+        assert(!memcmp(bytes, "PSC2", 4) && bytes[15] == 1);
+        assert(pet_scanner_settings_decode(&settings, bytes, sizeof(bytes)) && settings.scan_on_launch);
     }
+    legacy_scanner[15] = 1; repair_crc(legacy_scanner, sizeof(legacy_scanner));
+    assert(!pet_scanner_settings_decode(&decoded, legacy_scanner, sizeof(legacy_scanner)));
 
     /* Literal legacy PET1 header: new scanner options never enter pets.bin. */
     uint8_t legacy[24] = {'P','E','T','1',24,0,0,0,0,0,0,0,0xed,3};

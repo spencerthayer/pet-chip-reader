@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,8 @@ def main():
     artifact = DIST / "pet_chip_reader.fap"
     shutil.copyfile(compiled, artifact)
     manifest = dict(LOCK)
+    manifest["application_version"] = re.search(
+        r'fap_version\s*=\s*"([^"]+)"', (ROOT / "application.fam").read_text()).group(1)
     manifest["artifact"] = artifact.name
     manifest["artifact_sha256"] = sha256(artifact)
     manifest["artifact_bytes"] = artifact.stat().st_size

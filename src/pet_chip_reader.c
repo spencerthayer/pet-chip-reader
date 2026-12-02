@@ -21,7 +21,9 @@
 #include <string.h>
 #include <inttypes.h>
 
+#ifndef PET_DIR
 #define PET_DIR EXT_PATH("apps_data/pet_chip_reader")
+#endif
 #define PET_FILE PET_DIR "/pets.bin"
 #define PET_BACKUP PET_DIR "/pets.bak"
 #define PET_TEMP PET_DIR "/pets.tmp"
@@ -45,7 +47,7 @@ enum {
     EventActions, EventDetails, EventLookup, EventSave, EventName, EventNotes,
     EventDelete, EventConfirm, EventExport, EventCsv, EventJson, EventClear,
     EventEditDone, EventResultBack, EventDiagnostics, EventDiagnosticExport,
-    EventProfileActions, EventAdvanced, EventManualScan, EventResetLearning,
+    EventProfileActions, EventAdvanced, EventManualScan, EventResetLearning, EventStartup,
     EventScannerSettingBase = 500,
     EventProfileBase = 100, EventHistoryBase = 200, EventSettingBase = 400,
 };
@@ -63,6 +65,7 @@ typedef struct {
     Storage* storage;
     NotificationApp* notifications;
     Submenu* menu;
+    VariableItem* startup_item;
     Widget* widget;
     VariableItemList* settings;
     VariableItem* setting_items[PET_SETTINGS_COUNT];
@@ -103,6 +106,9 @@ typedef struct {
 } PetApp;
 
 static void show_home(PetApp* app);
+#ifdef PET_DOCUMENTATION_BUILD
+void pet_documentation_ready(void* context, void* argument);
+#endif
 static void show_result(PetApp* app);
 static void show_profiles(PetApp* app);
 static void show_history(PetApp* app);
@@ -420,6 +426,10 @@ static void start_scan(PetApp* app, bool manual) {
     /* Keep the proven reader uninterrupted. Frequency-switching tests are opt-in. */
     start_scan_mode(app, manual, PetScannerFirmware);
 }
+static void show_initial(PetApp* app) {
+    if(app->scanner_settings.scan_on_launch) start_scan(app, true);
+    else show_home(app);
+}
 static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     stop_worker(app);
     if(!app->worker) {
@@ -569,6 +579,11 @@ static const char* setting_names[PET_SETTINGS_COUNT] = {
 };
 static void setting_changed(VariableItem* item) {
     PetApp* app = variable_item_get_context(item);
+    if(app->startup_item == item) {
+        variable_item_set_current_value_text(item, variable_item_get_current_value_index(item) ? "On" : "Off");
+        send_event(app, EventStartup);
+        return;
+    }
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) {
         if(app->setting_items[i] == item) {
             bool value = variable_item_get_current_value_index(item);
@@ -596,13 +611,13 @@ static void settings_enter(void* context, uint32_t index) {
             static const uint32_t events[] = {EventManualScan, EventDiagnostics, EventDiagnosticExport, EventResetLearning};
             if(index - ScannerSettingCount < COUNT_OF(events)) send_event(app, events[index - ScannerSettingCount]);
         }
-    } else if(index < PET_SETTINGS_COUNT) {
+    } else if(index <= PET_SETTINGS_COUNT) {
         VariableItem* item = variable_item_list_get(app->settings, index);
         variable_item_set_current_value_index(item, !variable_item_get_current_value_index(item));
         setting_changed(item);
     } else {
         static const uint32_t events[] = {EventAdvanced, EventExport, EventClear};
-        if(index - PET_SETTINGS_COUNT < COUNT_OF(events)) send_event(app, events[index - PET_SETTINGS_COUNT]);
+        if(index - PET_SETTINGS_COUNT - 1 < COUNT_OF(events)) send_event(app, events[index - PET_SETTINGS_COUNT - 1]);
     }
 }
 static void show_settings(PetApp* app) {
@@ -614,11 +629,15 @@ static void show_settings(PetApp* app) {
         variable_item_set_current_value_index(item, app->db->settings[i]);
         variable_item_set_current_value_text(item, app->db->settings[i] ? "On" : "Off");
     }
+    VariableItem* startup = variable_item_list_add(app->settings, "Scan on launch", 2, setting_changed, app);
+    variable_item_set_current_value_index(startup, app->scanner_settings.scan_on_launch);
+    variable_item_set_current_value_text(startup, app->scanner_settings.scan_on_launch ? "On" : "Off");
     variable_item_list_add(app->settings, "Advanced / diagnostics", 1, NULL, app);
     variable_item_list_add(app->settings, "Export history", 1, NULL, app);
     variable_item_list_add(app->settings, "Clear scan history", 1, NULL, app);
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i)
         app->setting_items[i] = variable_item_list_get(app->settings, i);
+    app->startup_item = variable_item_list_get(app->settings, PET_SETTINGS_COUNT);
     variable_item_list_set_selected_item(app->settings, 0);
     variable_item_list_set_enter_callback(app->settings, settings_enter, app);
     view_dispatcher_switch_to_view(app->dispatcher, ViewSettings);
@@ -627,6 +646,7 @@ static void show_advanced(PetApp* app) {
     app->page = PageAdvanced;
     variable_item_list_reset(app->settings);
     memset(app->setting_items, 0, sizeof(app->setting_items));
+    app->startup_item = NULL;
     static const char* mode_names[] = {"Auto Detect", "Firmware 125k", "Native 125k", "Native 134.2k", "Native alternating"};
     static const uint8_t mode_indices[] = {1, 3, 2, 4, 0};
     uint8_t indices[] = {mode_indices[app->scanner_settings.mode],
@@ -852,6 +872,15 @@ static bool back_callback(void* context) {
 }
 static bool custom_callback(void* context, uint32_t event) {
     PetApp* app = context;
+    if(event == EventStartup) {
+        app->scanner_settings.scan_on_launch = variable_item_get_current_value_index(app->startup_item);
+        if(!save_scanner_settings(app)) show_message(app, app->status, PageSettings);
+        else {
+            show_settings(app);
+            variable_item_list_set_selected_item(app->settings, PET_SETTINGS_COUNT);
+        }
+        return true;
+    }
     if(event >= EventScannerSettingBase && event < EventScannerSettingBase + ScannerSettingCount) {
         unsigned i = event - EventScannerSettingBase;
         uint8_t value = variable_item_get_current_value_index(app->scanner_items[i]);
@@ -1100,7 +1129,12 @@ int32_t pet_chip_reader_app(void* argument) {
     view_dispatcher_add_view(app->dispatcher, ViewInput, text_input_get_view(app->input));
     view_dispatcher_add_view(app->dispatcher, ViewText, text_box_get_view(app->text));
     view_dispatcher_attach_to_gui(app->dispatcher, app->gui, ViewDispatcherTypeFullscreen);
-    load_database(app); load_scanner_settings(app); load_learning(app); show_home(app);
+    load_database(app); load_scanner_settings(app); load_learning(app);
+#ifdef PET_DOCUMENTATION_BUILD
+    pet_documentation_ready(app, argument);
+#else
+    show_initial(app);
+#endif
     view_dispatcher_run(app->dispatcher);
     pet_scan_cancel(&app->scan); stop_worker(app);
     for(unsigned i = 0; i < ViewCount; ++i) view_dispatcher_remove_view(app->dispatcher, i);

@@ -22,6 +22,7 @@ typedef struct {
     uint8_t mode; /* Firmware=0, native 134200=1, native 125000=2, automatic=3, auto detect=4. */
     uint8_t dwell_seconds;
     bool diagnostics;
+    bool scan_on_launch;
 } PetScannerSettings;
 void pet_scanner_settings_init(PetScannerSettings* settings);
 size_t pet_scanner_settings_encode(

@@ -113,7 +113,7 @@ static uint32_t get32(const uint8_t* in) {
 }
 
 void pet_scanner_settings_init(PetScannerSettings* settings) {
-    *settings = (PetScannerSettings){ .mode = 0, .dwell_seconds = 5, .diagnostics = false };
+    *settings = (PetScannerSettings){ .mode = 0, .dwell_seconds = 5, .diagnostics = false, .scan_on_launch = true };
 }
 
 static bool scanner_settings_valid(const PetScannerSettings* settings) {
@@ -125,23 +125,26 @@ static bool scanner_settings_valid(const PetScannerSettings* settings) {
 size_t pet_scanner_settings_encode(
     const PetScannerSettings* settings, uint8_t* out, size_t capacity) {
     if(capacity < PET_SCANNER_STORE_SIZE || !scanner_settings_valid(settings)) return 0;
-    memcpy(out, "PSC1", 4);
+    memcpy(out, "PSC2", 4);
     put32(out + 4, PET_SCANNER_STORE_SIZE);
     out[12] = settings->mode;
     out[13] = settings->dwell_seconds;
     out[14] = settings->diagnostics;
-    out[15] = 0;
+    out[15] = settings->scan_on_launch;
     put32(out + 8, checksum(out + 12, 4));
     return PET_SCANNER_STORE_SIZE;
 }
 
 bool pet_scanner_settings_decode(
     PetScannerSettings* settings, const uint8_t* in, size_t size) {
-    if(size != PET_SCANNER_STORE_SIZE || memcmp(in, "PSC1", 4) ||
+    bool legacy = size == PET_SCANNER_STORE_SIZE && !memcmp(in, "PSC1", 4);
+    if(size != PET_SCANNER_STORE_SIZE || (!legacy && memcmp(in, "PSC2", 4)) ||
        get32(in + 4) != PET_SCANNER_STORE_SIZE ||
-       get32(in + 8) != checksum(in + 12, 4) || in[14] > 1 || in[15]) return false;
+       get32(in + 8) != checksum(in + 12, 4) || in[14] > 1 ||
+       (legacy ? in[15] != 0 : in[15] > 1)) return false;
     PetScannerSettings candidate = {
         .mode = in[12], .dwell_seconds = in[13], .diagnostics = in[14] != 0,
+        .scan_on_launch = legacy || in[15] != 0,
     };
     if(!scanner_settings_valid(&candidate)) return false;
     *settings = candidate;

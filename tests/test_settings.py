@@ -24,7 +24,7 @@ def run():
 
     callbacks = "\n".join(function(name) for name in (
         "setting_changed", "settings_enter", "show_settings", "show_advanced", "find_fdxb_protocol",
-        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result", "start_scan",
+        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result", "start_scan", "show_initial",
         "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
     tone = "\n".join(re.findall(r"static const Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
@@ -39,7 +39,7 @@ typedef struct { const char* name; size_t data_size; unsigned validate_count, fe
 enum {ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount};
 enum {PetScannerFirmware, PetScannerNativeFDXB, PetScannerNativeStandard, PetScannerAutomatic, PetScannerAutoDetect};
 enum {PageSettings, PageAdvanced, ViewSettings, EventSettingBase=400, EventScannerSettingBase=500,
-      EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear, EventAdvanced, EventManualScan, EventResetLearning};
+      EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear, EventAdvanced, EventManualScan, EventResetLearning, EventStartup};
 #define COUNT_OF(x) (sizeof(x)/sizeof((x)[0]))
 enum {NotificationMessageTypeSoundOn=1, NotificationMessageTypeSoundOff, NotificationMessageTypeVibro, NotificationMessageTypeDelay};
 typedef struct { int type; union { struct { float frequency,volume; } sound; struct { unsigned length; } delay; } data; } NotificationMessage;
@@ -81,7 +81,7 @@ typedef struct { VariableItem* items; unsigned count, selected; void (*enter)(vo
 typedef struct { char text[128]; } FuriString;
 static FuriString* furi_string_alloc(void) { return calloc(1,sizeof(FuriString)); }
 static void furi_string_free(FuriString* string) { free(string); }
-typedef struct { VariableItemList* settings; VariableItem* setting_items[PET_SETTINGS_COUNT];
+typedef struct { VariableItemList* settings; VariableItem* startup_item; VariableItem* setting_items[PET_SETTINGS_COUNT];
     VariableItem* scanner_items[ScannerSettingCount]; PetDatabase* db;
     PetScannerSettings scanner_settings; void* dispatcher; int page; uint32_t event;
     void* notifications; const NotificationSequence* scan_led; uint32_t scan_led_hz;
@@ -126,6 +126,8 @@ static unsigned requested_mode, starts; static bool requested_manual;
 static void start_scan_mode(PetApp* app,bool manual,int mode) {
     (void)app; requested_mode=mode; requested_manual=manual; ++starts;
 }
+static unsigned home_shown;
+static void show_home(PetApp* app) { (void)app; ++home_shown; }
 '''
     tests = r'''
 int main(void) {
@@ -146,11 +148,15 @@ int main(void) {
         start_scan(&app,false); assert(requested_mode==PetScannerFirmware && !requested_manual);
     }
     assert(starts==10); /* Saved 1.2 strategies cannot override the normal/restored reader. */
+    app.scanner_settings.scan_on_launch=true; show_initial(&app);
+    assert(starts==11 && requested_mode==PetScannerFirmware && requested_manual && !home_shown);
+    app.scanner_settings.scan_on_launch=false; show_initial(&app);
+    assert(starts==11 && home_shown==1);
     for(unsigned rebuild=0;rebuild<4;++rebuild) {
         list.selected=12; show_settings(&app); assert(list.selected==0);
-        for(unsigned i=0;i<PET_SETTINGS_COUNT;++i) {
+        for(unsigned i=0;i<=PET_SETTINGS_COUNT;++i) {
             VariableItem* item=variable_item_list_get(&list,i);
-            uint32_t expected=EventSettingBase+i;
+            uint32_t expected=i==PET_SETTINGS_COUNT ? EventStartup : EventSettingBase+i;
             for(unsigned value=0;value<item->count;++value) {
                 variable_item_set_current_value_index(item,value); app.event=0; item->changed(item);
                 assert(app.event==expected);
@@ -160,7 +166,7 @@ int main(void) {
             assert(item->value==(previous+1)%item->count && app.event==expected);
         }
         const uint32_t actions[]={EventAdvanced,EventExport,EventClear};
-        for(unsigned i=0;i<3;++i) { app.event=0; list.enter(list.context,PET_SETTINGS_COUNT+i); assert(app.event==actions[i]); }
+        for(unsigned i=0;i<3;++i) { app.event=0; list.enter(list.context,PET_SETTINGS_COUNT+1+i); assert(app.event==actions[i]); }
         for(unsigned mode=0;mode<=4;++mode) {
             list.selected=10; app.scanner_settings.mode=mode; show_advanced(&app);
             assert(list.selected==0 && list.selected<list.count); /* Reset doesn't reset SDK viewport. */
