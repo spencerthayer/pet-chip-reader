@@ -11,8 +11,8 @@
   "toolchain_version": "39",
   "source_date_epoch": 1767224159,
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "be2ce2b1ee29de8a9ca44c406844fe70dc67055e097018e5fcfd4153c069e888",
-  "artifact_bytes": 51636,
+  "artifact_sha256": "42f452c6424edf9aa6119f492f4773aef5a66bdffcaa5cd38c3f25d98fdc618c",
+  "artifact_bytes": 51568,
   "hardware_validation": "Not tested on physical hardware",
   "scanner_modes": [
     "Firmware Compatibility",

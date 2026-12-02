@@ -44,7 +44,7 @@ typedef int NotificationMessage;
 typedef const NotificationMessage* NotificationSequence[8];
 static const NotificationMessage message_note_c5=1, message_delay_100=2, message_sound_off=3;
 static const NotificationSequence sequence_blink_start_blue={0}, sequence_blink_start_yellow={0},
-    sequence_blink_start_green={0}, sequence_blink_stop={0}, sequence_blink_green_100={0},
+    sequence_blink_stop={0}, sequence_blink_green_100={0},
     sequence_single_vibro={0};
 enum {PetScannerIdle,PetScannerStarting,PetScannerReading,PetScannerSwitching,PetScannerDetected,
       PetScannerTimedOut,PetScannerStopped,PetScannerError};
@@ -165,19 +165,19 @@ int main(void) {
     app.scanner_status.signal_sensed=true; update_scan_led(&app);
     assert(notification_count==2 && notifications[1]==&sequence_blink_start_yellow);
     app.scanner_status.frame_sensed=true; update_scan_led(&app);
-    assert(notification_count==3 && notifications[2]==&sequence_blink_start_green);
+    assert(notification_count==2 && notifications[1]==&sequence_blink_start_yellow);
     app.scanner_status.signal_sensed=false;
     for(unsigned i=0;i<10;++i) update_scan_led(&app);
-    assert(notification_count==3); /* Frame progress takes priority over signal changes. */
+    assert(notification_count==2); /* Unvalidated frames remain yellow, never green. */
     app.scanner_status.frame_sensed=false; update_scan_led(&app);
-    assert(notification_count==4 && notifications[3]==&sequence_blink_start_blue);
+    assert(notification_count==3 && notifications[2]==&sequence_blink_start_blue);
 
     app.scanner_status.requested_hz=125000; update_scan_led(&app);
-    assert(notification_count==6 && notifications[4]==&sequence_blink_stop &&
-           notifications[5]==&sequence_blink_start_blue);
+    assert(notification_count==5 && notifications[3]==&sequence_blink_stop &&
+           notifications[4]==&sequence_blink_start_blue);
     app.scanner_status.state=PetScannerSwitching; update_scan_led(&app);
-    assert(notification_count==7 && notifications[6]==&sequence_blink_stop);
-    update_scan_led(&app); assert(notification_count==7);
+    assert(notification_count==6 && notifications[5]==&sequence_blink_stop);
+    update_scan_led(&app); assert(notification_count==6);
 
     const unsigned terminal_states[]={PetScannerIdle,PetScannerDetected,PetScannerTimedOut,
         PetScannerStopped,PetScannerError};

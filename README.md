@@ -16,6 +16,16 @@ A native C FAP for offline FDX-B animal-chip identification, saved pet profiles 
 
 The [install and troubleshooting guide](docs/install.md) covers rebuilding, firmware mismatches and releases. [Firmware compatibility](docs/firmware_compatibility.md) distinguishes the shipped Momentum binary from official-firmware source compatibility. Do not bypass loader API warnings.
 
+## Look up a scanned microchip
+
+Use the [AAHA Universal Pet Microchip Lookup](https://www.aaha.org/for-veterinary-professionals/microchip-search/) on a phone or computer:
+
+1. Scan the chip, then open **Actions > Details** or **Lookup** to read its full identifier. A saved scan can also be opened from **Scan history**.
+2. Enter the full 15-digit FDX-B identifier on the AAHA website, preserving leading zeros and omitting any display separator or spaces. Do not enter the raw hexadecimal bytes.
+3. Follow the registry information returned by AAHA and contact the listed registry for recovery assistance. If nothing is found, check local pet recovery services or ask a veterinarian.
+
+The Flipper does not perform the online lookup. AAHA helps identify participating registries; it does not provide a public owner-contact record. A chip identifier contains no owner contact information, and finding it does not prove ownership or registration. Use **Settings > Export history** for a local CSV/JSON copy if needed; exports can contain private pet names and notes.
+
 ## Features
 
 - Animated 128×64 scan screen, elapsed time, backend/requested-carrier display, continuous scanning, cancellation/restart, optional 30-second attempts, auto resume and duplicate suppression.
