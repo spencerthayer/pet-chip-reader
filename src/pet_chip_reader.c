@@ -77,6 +77,8 @@ typedef struct {
     bool scan_cancelled;
     bool scan_diagnostics;
     bool scan_attempted;
+    bool diagnostics_saved;
+    bool read_diagnostics_saved;
     PetDatabase* db;
     PetScan scan;
     PetTag tag;
@@ -102,6 +104,7 @@ static void show_profile(PetApp* app);
 static void show_settings(PetApp* app);
 static void start_scan(PetApp* app, bool manual);
 static void show_diagnostics(PetApp* app);
+static void persist_diagnostics(PetApp* app);
 
 static uint32_t now_ms(void) {
     return (uint32_t)((uint64_t)furi_get_tick() * 1000u / furi_kernel_get_tick_frequency());
@@ -266,6 +269,7 @@ static void stop_worker(PetApp* app) {
     pet_scanner_stop(app->worker);
     stop_scan_led(app);
     pet_scanner_get_status(app->worker, &app->scanner_status);
+    persist_diagnostics(app);
 }
 static const NotificationSequence result_tone = {
     &message_note_c5, &message_delay_100, &message_sound_off, NULL,
@@ -362,6 +366,8 @@ static void start_scan(PetApp* app, bool manual) {
     app->scan_cancelled = false;
     app->scan_diagnostics = app->scanner_settings.diagnostics;
     app->scan_attempted = true;
+    app->diagnostics_saved = false;
+    app->read_diagnostics_saved = false;
     pet_scan_start(&app->scan, now_ms(), manual);
     app->recognized_temperature = false;
     PetScannerConfig config = {
@@ -642,22 +648,87 @@ static void render_diagnostics(PetApp* app) {
         app->scanner_settings.dwell_seconds);
 }
 
+static bool load_saved_diagnostics(PetApp* app) {
+    static const char* paths[] = {
+        PET_DIR "/diagnostics-last-read.txt", PET_DIR "/diagnostics.txt",
+    };
+    File* file = storage_file_alloc(app->storage);
+    bool ok = false;
+    for(unsigned i = 0; i < COUNT_OF(paths); ++i) {
+        if(!storage_file_open(file, paths[i], FSAM_READ, FSOM_OPEN_EXISTING)) continue;
+        uint64_t size = storage_file_size(file);
+        if(size && size <= 8192) {
+            furi_string_printf(app->content, "Saved %s (previous session)\n\n",
+                i == 0 ? "validated read" : "scan");
+            uint64_t total = 0;
+            char buffer[129];
+            while(total < size) {
+                uint16_t count = storage_file_read(file, buffer, size - total > 128 ? 128 : size - total);
+                if(!count) break;
+                buffer[count] = 0;
+                furi_string_cat(app->content, buffer);
+                total += count;
+            }
+            ok = total == size;
+        }
+        storage_file_close(file);
+        if(ok) break;
+    }
+    storage_file_free(file);
+    return ok;
+}
+
 static void show_diagnostics(PetApp* app) {
-    render_diagnostics(app);
+    if(app->scan_attempted || !load_saved_diagnostics(app)) render_diagnostics(app);
     show_text(app, PageDiagnostics, PageSettings);
 }
 
-static void export_diagnostics(PetApp* app) {
-    render_diagnostics(app);
+static bool save_diagnostic_file(PetApp* app, bool last_read) {
     storage_common_mkdir(app->storage, PET_DIR);
     File* file = storage_file_alloc(app->storage);
-    bool ok = storage_file_open(file, PET_DIR "/diagnostics.tmp", FSAM_WRITE, FSOM_CREATE_ALWAYS);
+    const char* target = last_read ? PET_DIR "/diagnostics-last-read.txt" : PET_DIR "/diagnostics.txt";
+    const char* backup = last_read ? PET_DIR "/diagnostics-last-read.bak" : PET_DIR "/diagnostics.bak";
+    const char* temp = PET_DIR "/diagnostics.tmp";
+    bool ok = storage_file_open(file, temp, FSAM_WRITE, FSOM_CREATE_ALWAYS);
     if(ok) ok = export_write(furi_string_get_cstr(app->content), furi_string_size(app->content), file) &&
                 storage_file_sync(file);
     if(storage_file_is_open(file) && !storage_file_close(file)) ok = false;
     storage_file_free(file);
-    StoragePaths paths = { app, { PET_DIR "/diagnostics.txt", PET_DIR "/diagnostics.bak", PET_DIR "/diagnostics.tmp" } };
-    if(ok) ok = pet_store_replace(&storage_ops, &paths);
+    StoragePaths paths = { app, { target, backup, temp } };
+    return ok && pet_store_replace(&storage_ops, &paths);
+}
+
+static bool save_scan_diagnostics(PetApp* app) {
+    if(!app->scan_attempted) return false;
+    if(app->scanner_status.validated_detections && !app->read_diagnostics_saved)
+        app->read_diagnostics_saved = save_diagnostic_file(app, true);
+    if(!app->diagnostics_saved) app->diagnostics_saved = save_diagnostic_file(app, false);
+    return app->diagnostics_saved &&
+           (!app->scanner_status.validated_detections || app->read_diagnostics_saved);
+}
+
+static void persist_diagnostics(PetApp* app) {
+    if(!app->scan_attempted || !app->scan_diagnostics || !app->scanner_status.cleanup_complete ||
+       (app->scanner_status.state != PetScannerDetected && app->scanner_status.state != PetScannerStopped &&
+        app->scanner_status.state != PetScannerTimedOut && app->scanner_status.state != PetScannerError) ||
+       (app->diagnostics_saved &&
+        (!app->scanner_status.validated_detections || app->read_diagnostics_saved))) return;
+    /* Keep any currently displayed text alive; persistence never changes the view. */
+    FuriString* displayed = app->content;
+    app->content = furi_string_alloc();
+    render_diagnostics(app);
+    if(!save_scan_diagnostics(app)) FURI_LOG_W("PetChipReader", "Scan diagnostics could not be saved");
+    furi_string_free(app->content);
+    app->content = displayed;
+}
+
+static void export_diagnostics(PetApp* app) {
+    if(!app->scan_attempted) {
+        show_message(app, "No scan in this session.\nSaved diagnostics retained.\nUse View scan diagnostics.", PageSettings);
+        return;
+    }
+    render_diagnostics(app);
+    bool ok = save_scan_diagnostics(app);
     show_message(app, ok ? "Diagnostics saved to\napps_data/pet_chip_reader/diagnostics.txt" :
         "Diagnostics export failed. Check SD.", PageSettings);
 }

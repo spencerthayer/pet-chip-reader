@@ -38,6 +38,8 @@ Settings uses Left/Right to change values; OK cycles a setting or activates an a
 | Auto dwell | 5 seconds | Select 5, 10 or 15 seconds per frequency before switching. |
 | Diagnostics | Off | Opt-in counters and diagnostic view/export; no ISR file logging. |
 
+When Diagnostics is enabled before scanning, terminal scan snapshots are saved automatically after hardware cleanup. `diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Existing exports use recoverable replacement and backups. After reopening the app, View scan diagnostics loads the saved validated read, or the latest attempt if none exists. Export with no scan in the current session leaves those files untouched instead of writing an empty session report.
+
 The scanner settings use a separate versioned file; the original database/settings format is unchanged. **View scan diagnostics** shows the current/last scan. **Export scan diagnostics** writes `diagnostics.txt` in the app data directory or displays a storage error. Build SDK identity and runtime firmware identity are separate. Requested/carrier calculations are not physical measurements. Unavailable measurements are explicitly marked unavailable. Busy or unsupported native hardware produces an error; choose Firmware Compatibility manually instead of a silent fallback.
 
 These display switches are not privacy protection or access controls. Lookup, raw data, names/notes, exports and other screens can still reveal data. Use physical control of the Flipper and SD card to protect records.

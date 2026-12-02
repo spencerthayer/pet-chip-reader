@@ -24,7 +24,8 @@ def run():
 
     callbacks = "\n".join(function(name) for name in (
         "setting_changed", "settings_enter", "show_settings", "find_fdxb_protocol",
-        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result"))
+        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result",
+        "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
     tone = re.search(r"static const NotificationSequence result_tone = \{.*?\};", source, re.S).group()
     harness = r'''
@@ -51,6 +52,8 @@ typedef struct {
     unsigned state;
     uint32_t requested_hz, acquisition_events;
     bool signal_sensed, frame_sensed;
+    bool cleanup_complete;
+    uint32_t validated_detections;
 } PetScannerStatus;
 typedef struct { PetScannerStatus status; unsigned stops; } PetScanner;
 static const NotificationSequence* notifications[128];
@@ -70,11 +73,31 @@ static void pet_scanner_stop(PetScanner* worker) {
 typedef struct VariableItem VariableItem;
 struct VariableItem { uint8_t value, count; void* context; void (*changed)(VariableItem*); const char* text; };
 typedef struct { VariableItem* items; unsigned count; void (*enter)(void*,uint32_t); void* context; } VariableItemList;
+typedef struct { char text[128]; } FuriString;
+static FuriString* furi_string_alloc(void) { return calloc(1,sizeof(FuriString)); }
+static void furi_string_free(FuriString* string) { free(string); }
 typedef struct { VariableItemList* settings; VariableItem* setting_items[PET_SETTINGS_COUNT];
     VariableItem* scanner_items[ScannerSettingCount]; PetDatabase* db;
     PetScannerSettings scanner_settings; void* dispatcher; int page; uint32_t event;
     void* notifications; const NotificationSequence* scan_led; uint32_t scan_led_hz;
-    PetScanner* worker; PetScannerStatus scanner_status; bool scan_cancelled; } PetApp;
+    PetScanner* worker; PetScannerStatus scanner_status; bool scan_cancelled;
+    bool scan_attempted,scan_diagnostics,diagnostics_saved,read_diagnostics_saved;
+    FuriString* content; } PetApp;
+static unsigned diagnostic_writes[2], fail_diagnostic_writes;
+static char saved_reports[2][128];
+static const char* shown_message;
+static bool save_diagnostic_file(PetApp* app,bool last_read) {
+    ++diagnostic_writes[last_read];
+    if(fail_diagnostic_writes) { --fail_diagnostic_writes; return false; }
+    strcpy(saved_reports[last_read],app->content->text); return true;
+}
+static void render_diagnostics(PetApp* app) {
+    snprintf(app->content->text,sizeof(app->content->text),"state=%u detections=%u",
+        app->scanner_status.state,app->scanner_status.validated_detections);
+}
+static void show_message(PetApp* app,const char* message,int page) { (void)app; (void)page; shown_message=message; }
+static void persist_diagnostics(PetApp* app);
+#define FURI_LOG_W(...) ((void)0)
 static void send_event(void* context, uint32_t event) { ((PetApp*)context)->event=event; }
 static void* variable_item_get_context(VariableItem* item) { return item->context; }
 static uint8_t variable_item_get_current_value_index(VariableItem* item) { return item->value; }
@@ -181,6 +204,36 @@ int main(void) {
     stop_worker(&app); assert(notification_count==before+1);
     before=notification_count; notify_result(&app);
     assert(notification_count==before+1 && notifications[before]==&sequence_blink_green_100);
+    FuriString displayed={.text="visible text stays alive"};
+    app.content=&displayed;
+    app.scan_attempted=true; app.scan_diagnostics=true;
+    app.scanner_status=(PetScannerStatus){.state=PetScannerReading};
+    persist_diagnostics(&app);
+    assert(diagnostic_writes[0]==0 && diagnostic_writes[1]==0);
+    app.scanner_status=(PetScannerStatus){.state=PetScannerDetected,.cleanup_complete=true,.validated_detections=1};
+    app.scan_diagnostics=false; persist_diagnostics(&app);
+    assert(diagnostic_writes[0]==0 && diagnostic_writes[1]==0);
+    app.scan_diagnostics=true; persist_diagnostics(&app);
+    assert(app.content==&displayed && !strcmp(displayed.text,"visible text stays alive"));
+    assert(diagnostic_writes[0]==1 && diagnostic_writes[1]==1);
+    assert(strstr(saved_reports[1],"detections=1"));
+    persist_diagnostics(&app);
+    assert(diagnostic_writes[0]==1 && diagnostic_writes[1]==1);
+    app.diagnostics_saved=false; app.read_diagnostics_saved=false;
+    app.scanner_status=(PetScannerStatus){.state=PetScannerStopped,.cleanup_complete=true};
+    persist_diagnostics(&app);
+    assert(diagnostic_writes[0]==2 && diagnostic_writes[1]==1);
+    assert(strstr(saved_reports[0],"detections=0") && strstr(saved_reports[1],"detections=1"));
+    app.scan_attempted=false; export_diagnostics(&app);
+    assert(strstr(shown_message,"No scan") && diagnostic_writes[0]==2 && diagnostic_writes[1]==1);
+    app.scan_attempted=true; app.diagnostics_saved=false;
+    app.scanner_status=(PetScannerStatus){.state=PetScannerDetected,.cleanup_complete=true,.validated_detections=1};
+    fail_diagnostic_writes=1; persist_diagnostics(&app);
+    assert(!app.read_diagnostics_saved && app.diagnostics_saved);
+    unsigned latest_writes=diagnostic_writes[0];
+    persist_diagnostics(&app);
+    assert(app.read_diagnostics_saved && diagnostic_writes[0]==latest_writes);
+    puts("diagnostics: terminal persistence, opt-out, successful-read retention, empty-export protection and write retry passed");
     variable_item_list_reset(&list); free(db);
     puts("settings: toggles, cycling, actions, relocated lists; scan LEDs: settings gate, signal/frame priority, transitions, cleanup and bounded success passed");
 }
