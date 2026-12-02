@@ -1,6 +1,6 @@
 # Pet Chip Reader for Flipper Zero
 
-A native C FAP for offline FDX-B animal-chip identification, saved pet profiles and local scan history. Uses the firmware's public LF RFID worker and FDX-B decoder. No firmware patch, separate RF decoder, network service or RFID accessory is required by the app.
+A native C FAP for offline FDX-B animal-chip identification, saved pet profiles and local scan history. Includes an application-owned carrier/acquisition worker alongside the firmware compatibility worker. Both reuse the firmware's public FDX-B decoder. No firmware patch, separate RF decoder, network service or RFID accessory is required by the app.
 
 **Physical reading has not been tested.** Flipper's approximately 125 kHz antenna is not optimized for 134.2 kHz animal chips. Range may be extremely short. Hold still for at least three seconds per position. A failed read does not prove an animal has no chip. Use a veterinary universal scanner for reliable identification.
 
@@ -18,13 +18,25 @@ The [install and troubleshooting guide](docs/install.md) covers rebuilding, firm
 
 ## Features
 
-- Animated 128×64 scan screen, elapsed time, continuous scanning, cancellation/restart, optional 30-second attempts, auto resume and duplicate suppression.
+- Animated 128×64 scan screen, elapsed time, backend/requested-carrier display, continuous scanning, cancellation/restart, optional 30-second attempts, auto resume and duplicate suppression.
 - Leading-zero-safe chip identifiers, allocation/national fields, animal/extra flags, raw decoded bytes and firmware-recognized temperature when available. No invented RSSI.
 - Independent vibration, sound and LED settings, plus persisted display and scan preferences.
 - SD profiles with names/notes, first/last seen dates, latest 128 saved observations, auto-save, confirmed deletion, CSV/JSON export and explicit storage-error handling.
 - Offline AAHA lookup URL for manual use elsewhere. No registry access, owner details or ownership verification.
+- Experimental native 125 kHz and requested 134.2 kHz modes, automatic frequency switching, configurable dwell and opt-in diagnostic export. Firmware Compatibility remains the default.
 
 **FDX-B only.** FDX-A and HDX are not supported by this app. See [supported protocols and practical limits](docs/supported_protocols.md).
+
+## Carrier modes
+
+| Mode | Backend | Requested carrier |
+| --- | --- | --- |
+| Firmware Compatibility (default) | Firmware ASKOnly | 125000 Hz, firmware-controlled |
+| FDX-B Native | Application-owned | 134200 Hz |
+| Standard Native | Application-owned | 125000 Hz |
+| Automatic | Application-owned | 134200 Hz first, then alternating 125000 Hz |
+
+Native modes are **not hardware-verified**. The pinned HAL quantizes requested 134200 Hz to approximately **134453.78 Hz** with a 64 MHz timer clock. That is calculated, not measured. No range improvement is claimed. Default automatic dwell is five seconds; every change stops acquisition and carrier before starting a new session. See [carrier configuration](docs/carrier_control.md), [exported SDK capabilities](docs/sdk_exports.md) and the [controlled hardware comparison](docs/hardware_validation.md).
 
 ## Build and test
 
@@ -46,6 +58,8 @@ Data lives under `/ext/apps_data/pet_chip_reader/`. Profiles are limited to 48, 
 - [Screens, controls and settings](docs/ui.md)
 - [Architecture, storage safeguards and export format](docs/architecture.md)
 - [Research and source references](docs/research.md)
+- [Native carrier and acquisition](docs/carrier_control.md)
+- [SDK export capability report](docs/sdk_exports.md)
 - [Install, build, release and troubleshooting](docs/install.md)
 - [Hardware validation](docs/hardware_validation.md)
 

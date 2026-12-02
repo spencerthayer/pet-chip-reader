@@ -4,6 +4,7 @@ import csv
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 
@@ -34,3 +35,7 @@ with tempfile.TemporaryDirectory(prefix="pet-chip-tests-") as directory:
     assert rows[2]["scan_rtc_epoch"] == "0"
     assert len(first["raw"]) == 22 and rows[0]["raw"] == first["raw"]
 print("exports: independent CSV/JSON parsing and zero-preserving identifiers passed")
+
+# The default mode uses HAL mocks only. Supplying the research checkout additionally
+# exercises the unmodified pinned firmware decoder with synthetic capture timings.
+runpy.run_path(str(root / "tests/test_native.py"))["run"](os.environ.get("PET_FIRMWARE_REPO"))

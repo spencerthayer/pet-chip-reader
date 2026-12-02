@@ -2,14 +2,14 @@
 
 | Chip type | Application support | Reason |
 | --- | --- | --- |
-| ISO 11784/11785 FDX-B, nominal 134.2 kHz | Scan target | Uses the firmware FDX-B decoder through the public LF RFID worker. Physical performance is untested. |
+| ISO 11784/11785 FDX-B, nominal 134.2 kHz | Scan target | Firmware FDX-B decoder reused by both firmware and native acquisition backends. Physical performance is untested. |
 | FDX-A, commonly described as ten-digit animal IDs | Not supported by this app | A different protocol and identifier representation. It must not be padded into an FDX-B ID. |
 | HDX | Not supported | No compatible public HDX reader implementation was found in the inspected firmware. |
 | NFC, UHF, other LF access cards | Not supported | The scan dictionary contains FDX-B only. |
 
 FDX-B results retain the firmware's eleven decoded bytes. The displayed number combines a minimum three-digit allocation code with a twelve-digit national identifier. Leading zeroes are preserved. Manufacturer allocations are not country codes. A physical ten-bit code can contain reserved values above 999; those are identified as non-standard rather than truncated to fifteen digits.
 
-The firmware validates the RF frame, including CRC, and requires repeated matching decodes. The app does not contain another RF decoder. A scan stays active until a validated result or cancellation. There is no RSSI or invented distance indicator.
+The firmware decoder validates RF frames, including CRC and control bits. Each backend requires repeated matching decoded data before publishing a result. No separate FDX-B decoder is introduced. Native modes request 125000 or 134200 Hz; the latter calculates to approximately 134453.78 Hz with the pinned HAL and a 64 MHz timer clock. Neither frequency has been physically measured. See [carrier control](carrier_control.md). There is no RSSI or invented distance indicator.
 
 Temperature is available only for chips recognized by the firmware's temperature rendering and with the extra-data flag set. It is not a general temperature reader or a veterinary measurement. Extra data and raw decoded bytes remain visible even when a temperature is not recognized.
 

@@ -46,5 +46,8 @@ No release or tag is created by the local build script. Workflow execution and G
 | Python cannot create a virtual environment | Install the platform's Python `venv` package, or use a Python distribution containing it. |
 | App not listed | Confirm `.fap` suffix, SD path and that the copy completed. Reopen the Apps browser. |
 | No chip detected | Hold still for three seconds per position and move slowly. Try a known reference chip. Short RF range and unsupported chip types are expected limits; obtain a veterinary scan if needed. |
+| Native mode unavailable, clock unsupported or RFID peripheral busy | Stop the attempt and select Firmware Compatibility in Settings. Do not bypass the error or run another RFID/iButton/NFC operation concurrently. No automatic fallback claims 134.2 kHz while generating 125 kHz. |
+| Native scan reads less reliably | Compare Firmware Compatibility and Standard Native first using a loose reference transponder. Only then compare FDX-B Native. Export diagnostics and follow the controlled hardware procedure. No range increase is promised. |
+| Scope does not show exactly 134200 Hz | The pinned HAL quantizes to approximately 134453.78 Hz at a 64 MHz clock. Distinguish requested, calculated and measured values; see carrier documentation. |
 | Save/export fails or database is corrupt | Keep scanning if needed; do not assume the result is saved. Back up app data before recovery. See the data safeguards in [architecture](architecture.md). |
 | Chip number does not identify an owner | The app does not contain registry data. Use Lookup's static AAHA page on a phone or computer and enter the chip number there. |

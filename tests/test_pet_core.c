@@ -91,9 +91,64 @@ static void test_storage(const char* directory) {
     disk_expect(&disk, PetFileCurrent, "third"); disk_expect(&disk, PetFileBackup, "first");
 }
 
+static void test_scanner_settings(void) {
+    PetScannerSettings settings, decoded;
+    pet_scanner_settings_init(&settings);
+    assert(settings.mode == 0 && settings.dwell_seconds == 5 && !settings.diagnostics);
+    uint8_t bytes[PET_SCANNER_STORE_SIZE], bad[PET_SCANNER_STORE_SIZE];
+    assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
+    assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
+    assert(decoded.mode == 0 && decoded.dwell_seconds == 5 && !decoded.diagnostics);
+    assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes) - 1));
+    const uint8_t dwells[] = {5, 10, 15};
+    for(unsigned mode = 0; mode < 4; ++mode) {
+        for(unsigned dwell = 0; dwell < sizeof(dwells); ++dwell) {
+            settings = (PetScannerSettings){mode, dwells[dwell], true};
+            assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
+            assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
+            assert(decoded.mode == mode && decoded.dwell_seconds == dwells[dwell] && decoded.diagnostics);
+        }
+    }
+    for(size_t size = 0; size < sizeof(bytes); ++size)
+        assert(!pet_scanner_settings_decode(&decoded, bytes, size));
+    assert(!pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes) + 1));
+    for(unsigned at = 0; at < sizeof(bytes); ++at) {
+        memcpy(bad, bytes, sizeof(bytes)); bad[at] ^= 1;
+        assert(!pet_scanner_settings_decode(&decoded, bad, sizeof(bad)));
+    }
+    const unsigned invalid_offsets[] = {12, 13, 14, 15};
+    const uint8_t invalid_values[] = {4, 2, 2, 1};
+    for(unsigned i = 0; i < 4; ++i) {
+        memcpy(bad, bytes, sizeof(bytes));
+        bad[invalid_offsets[i]] = invalid_values[i];
+        repair_crc(bad, sizeof(bad));
+        decoded = settings;
+        assert(!pet_scanner_settings_decode(&decoded, bad, sizeof(bad)));
+        assert(decoded.mode == settings.mode && decoded.dwell_seconds == settings.dwell_seconds);
+    }
+    settings.mode = 4;
+    assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)));
+    settings.mode = 0; settings.dwell_seconds = 2;
+    assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)));
+
+    /* Literal legacy PET1 header: new scanner options never enter pets.bin. */
+    uint8_t legacy[24] = {'P','E','T','1',24,0,0,0,0,0,0,0,0xed,3};
+    repair_crc(legacy, sizeof(legacy));
+    PetDatabase* db = malloc(sizeof(*db));
+    assert(pet_store_decode(db, legacy, sizeof(legacy)));
+    uint8_t encoded[24];
+    assert(pet_store_encode(db, encoded, sizeof(encoded)) == sizeof(legacy));
+    assert(!memcmp(encoded, legacy, sizeof(legacy)));
+    pet_database_init(db);
+    assert(pet_store_encode(db, encoded, sizeof(encoded)) == sizeof(legacy));
+    assert(!memcmp(encoded, legacy, sizeof(legacy)));
+    free(db);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     uint8_t raw[PET_RAW_SIZE]; PetTag tag;
+    test_scanner_settings();
     make_tag(raw, 0, 0);
     assert(pet_tag_parse(&tag, raw, sizeof(raw)));
     assert(!strcmp(tag.id, "000000000000000") && tag.animal);

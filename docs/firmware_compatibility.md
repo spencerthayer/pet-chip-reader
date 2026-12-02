@@ -20,14 +20,14 @@ The immutable SDK digest is checked before deployment. A release tag alone is no
 | Firmware | Evidence | Distribution status |
 | --- | --- | --- |
 | Momentum mntm-012, API 87.1 | Release SDK is the locked build target; strict FAP import checks apply | Target of the packaged FAP; no hardware validation |
-| Official 1.5.1, API 88.2 | Source compiled and passed SDK `APPCHK` with strict import checking | Source-compatible build check only. The Momentum FAP is **not** an API 88 artifact. |
+| Official 1.5.1, API 88.2 | Original firmware-only app compiled and passed SDK `APPCHK`; the native extension has not been rebuilt against this SDK | Historical source-compatibility evidence only. The Momentum FAP is **not** an API 88 artifact. |
 | Momentum development `d3f89dfe2ef6b01839201598e9be1590cba80322`, API 87.1 | Public worker/dictionary exports and decoder inspected | Research evidence, not the pinned release build |
 | Official development `be4fb60ebd1a37e6c7217093f7038694196e1723`, API 88.5 | Public worker/dictionary exports inspected | Not compiled or hardware-tested against that development checkout |
 | Unleashed `789ec24e18b20f4bba9fd0873ce5f668b832bcb0` | Worker API/protocol source inspected | Not compiled or hardware-tested. Its ASK134 extension is not used. |
 
 The official release comparison used firmware commit [`9e810dc399e027e48ce07751df72168abbb19065`](https://github.com/flipperdevices/flipperzero-firmware/tree/9e810dc399e027e48ce07751df72168abbb19065) and [official 1.5.1 f7 SDK](https://update.flipperzero.one/builds/firmware/1.5.1/flipper-z-f7-sdk-1.5.1.zip), SHA256 `dfde39df32ba8a9789b26afc1d702579ad8399a1c285770637cfe3287b2e2ffe`. The public release [update index](https://update.flipperzero.one/firmware/directory.json) supplied that digest. That SDK was kept separate from the packaged Momentum build.
 
-The app uses only exported public APIs, not private application structures or copied firmware implementations. Existing protocol descriptor indices are resolved by each SDK's headers at compile time. Export presence is necessary but does not prove RF performance or binary compatibility across firmware families.
+The app imports exported public APIs, not private addresses or application structures. The native worker adapts the firmware read pipeline's timing/filtering/validation behavior with attribution; it does not copy or replace the FDX-B decoder. See [SDK exports](sdk_exports.md) and [carrier details](carrier_control.md). Protocol descriptor indices are resolved by each SDK's headers at compile time. Export presence is necessary but does not prove RF performance or binary compatibility across firmware families.
 
 ## Why a single FAP is not universal
 

@@ -16,6 +16,19 @@ typedef enum {
     PetLed, PetAutoSave, PetFullId, PetDecodedFields, PetSavedNames,
 } PetSetting;
 
+/* Separate scanner.cfg format. PET1 database settings and exports stay unchanged. */
+#define PET_SCANNER_STORE_SIZE 16
+typedef struct {
+    uint8_t mode; /* Firmware=0, native 134200=1, native 125000=2, automatic=3. */
+    uint8_t dwell_seconds;
+    bool diagnostics;
+} PetScannerSettings;
+void pet_scanner_settings_init(PetScannerSettings* settings);
+size_t pet_scanner_settings_encode(
+    const PetScannerSettings* settings, uint8_t* output, size_t capacity);
+bool pet_scanner_settings_decode(
+    PetScannerSettings* output, const uint8_t* input, size_t size);
+
 typedef struct {
     uint8_t raw[PET_RAW_SIZE];
     uint16_t code;

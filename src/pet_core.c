@@ -112,6 +112,42 @@ static uint32_t get32(const uint8_t* in) {
     return (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 |
            (uint32_t)in[3] << 24;
 }
+
+void pet_scanner_settings_init(PetScannerSettings* settings) {
+    *settings = (PetScannerSettings){ .mode = 0, .dwell_seconds = 5, .diagnostics = false };
+}
+
+static bool scanner_settings_valid(const PetScannerSettings* settings) {
+    return settings->mode <= 3 &&
+           (settings->dwell_seconds == 5 || settings->dwell_seconds == 10 ||
+            settings->dwell_seconds == 15);
+}
+
+size_t pet_scanner_settings_encode(
+    const PetScannerSettings* settings, uint8_t* out, size_t capacity) {
+    if(capacity < PET_SCANNER_STORE_SIZE || !scanner_settings_valid(settings)) return 0;
+    memcpy(out, "PSC1", 4);
+    put32(out + 4, PET_SCANNER_STORE_SIZE);
+    out[12] = settings->mode;
+    out[13] = settings->dwell_seconds;
+    out[14] = settings->diagnostics;
+    out[15] = 0;
+    put32(out + 8, checksum(out + 12, 4));
+    return PET_SCANNER_STORE_SIZE;
+}
+
+bool pet_scanner_settings_decode(
+    PetScannerSettings* settings, const uint8_t* in, size_t size) {
+    if(size != PET_SCANNER_STORE_SIZE || memcmp(in, "PSC1", 4) ||
+       get32(in + 4) != PET_SCANNER_STORE_SIZE ||
+       get32(in + 8) != checksum(in + 12, 4) || in[14] > 1 || in[15]) return false;
+    PetScannerSettings candidate = {
+        .mode = in[12], .dwell_seconds = in[13], .diagnostics = in[14] != 0,
+    };
+    if(!scanner_settings_valid(&candidate)) return false;
+    *settings = candidate;
+    return true;
+}
 #define PROFILE_DISK_SIZE (PET_RAW_SIZE + PET_NAME_SIZE + PET_NOTES_SIZE + 8)
 #define HISTORY_DISK_SIZE (PET_RAW_SIZE + 4)
 

@@ -1,6 +1,6 @@
 # Pet Chip Reader research
 
-Research recorded before application implementation, 2026-12-01.
+Initial research recorded before the original firmware-backend implementation, 2026-12-01. The integration decision below is historical: the firmware backend is now retained alongside an application-owned native carrier/acquisition backend. See [carrier control](carrier_control.md) and the [pinned SDK export report](sdk_exports.md) for the extension.
 
 ## Sources inspected
 

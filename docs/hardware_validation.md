@@ -2,9 +2,25 @@
 
 **Not tested on physical hardware.** No Flipper Zero, reference chip or animal was available during development. Compilation and host tests cannot validate RF range, power, responsiveness on the device, notification output or SD-card fault behavior.
 
-## Equipment
+## Equipment and safe setup
 
-Use a Flipper Zero f7 running the exact target firmware, a known-good microSD card, and lawful reference FDX-B chips with identifiers independently read by a veterinary scanner. Use a temperature-capable reference chip only if temperature is to be assessed. Do not implant or modify a chip for testing.
+Use a Flipper Zero f7 running the exact pinned unmodified Momentum firmware, a known-good microSD card, known-good **loose** FDX-B transponders independently identified by a veterinary scanner, an oscilloscope and a non-contact inductive pickup loop. Do not begin with implanted chips. Use a temperature-capable reference chip only if temperature is to be assessed. Do not implant or modify a chip for testing.
+
+Fix the pickup loop, probe attenuation, scope input impedance, timebase, transponder jig and Flipper position. Measure inductively without probing antenna terminals or loading the resonant circuit. Keep metals and interfering readers away. Record environmental conditions, battery level and scope calibration. Do not increase drive, duty cycle, supply voltage or antenna current.
+
+## Controlled three-configuration comparison
+
+1. Firmware Compatibility: firmware worker, requested 125000 Hz.
+2. Standard Native: application-owned acquisition, requested 125000 Hz.
+3. FDX-B Native: application-owned acquisition, requested 134200 Hz.
+
+First measure carrier with no transponder in each mode. Expected calculated values at a 64 MHz timer clock are 125000 and approximately 134453.78 Hz, not exactly the requested 134200 Hz. Record measured frequency, min/max over a scan, waveform and relative pickup amplitude with the loop unchanged. A calculation is not a measurement. Compare amplitude only within that fixed setup; it is not antenna current or absolute radiated field strength.
+
+Then compare configurations 1 and 2 before evaluating configuration 3. This controls for acquisition regressions independently of carrier changes. Use the same transponder IDs, positions, orientations, distances and scan durations. At each fixed configuration/position run at least 20 ten-second attempts; retain failures, successful/total count and time to first validated detection. Report median and range of successful times separately from failures. Reposition by a fixed jig increment to find the maximum distance with at least 19/20 reads, and repeat for three orthogonal orientations. Record the criterion, not only the longest isolated read.
+
+Repeat start/cancel/restart and app exit/relaunch at least 50 times in each mode, including cancellation during stabilization, frequency switching and active capture. Verify the ordinary firmware RFID app reads its reference tag after each group. Test Automatic with no chip for several full 134.2/125 kHz cycles; correlate diagnostic switches with the scope and ensure the requested frequency label matches the active session. Test total timeout and manual cancellation independently of dwell expiry.
+
+For initialization failure checks, use controlled test builds/mocks rather than deliberately conflicting live peripheral owners. A busy peripheral must cause an explicit error and must not reset another application's hardware. No native mode becomes the default until measured carrier and repeatable detection/lifecycle tests pass. Flipper's antenna is tuned near 125 kHz; 134.2 kHz can reduce efficiency. Report the net measured result, including regressions; do not infer improved range from frequency alone.
 
 ## Acceptance record
 

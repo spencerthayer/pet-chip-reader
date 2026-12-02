@@ -2,21 +2,28 @@
 
 ## Firmware boundary
 
-`src/pet_chip_reader.c` is a native C external application. It uses the public GUI, storage and notification services. The firmware supplies the RF worker and FDX-B decoder. The app borrows `lfrfid_protocols[LFRFIDProtocolFDXB]` into a one-protocol `ProtocolDict`; its dictionary-local protocol index is zero.
+`src/pet_chip_reader.c` is a native C external application using public GUI, storage and notification services. `src/rfid/` contains the scanner backend boundary, application-owned carrier/acquisition worker and retained firmware worker. The app borrows `lfrfid_protocols[LFRFIDProtocolFDXB]` into a one-protocol `ProtocolDict`; dictionary-local protocol index zero is FDX-B for both backends.
 
 ```text
-LF antenna -> firmware ASKOnly worker -> firmware FDX-B validation
-                                                |
-                                    result callback / queue
-                                                |
-                  GUI dispatcher tick -> stop and join worker
-                                                |
-                         dictionary bytes + firmware rendering
-                                                |
-                 result / profile / history / SD / notifications
+                       PetScanner (one active backend)
+                         /                       \
+       firmware ASKOnly worker              native worker
+         carrier 125 kHz               explicit carrier + capture
+                         \                       /
+                         firmware ProtocolDict
+                     FDX-B CRC/control-bit decoder
+                    backend repeated-data validation
+                                  |
+                     result -> stop and join worker
+                                  |
+                 dictionary bytes + firmware rendering
+                                  |
+               result / profile / history / SD / notifications
 ```
 
-The worker callback only queues a validated completion. GUI state and SD writes stay in the dispatcher thread. Cancel, restart and exit stop the mode, join the worker thread and discard pending messages before worker disposal. A restart allocates a fresh worker. This avoids using the asynchronous stop request as proof that the old worker has stopped.
+No decoder is copied. Native acquisition forwards firmware-compatible pulse durations to the exported dictionary and preserves repeated matching-frame validation. The firmware backend continues using `LFRFIDWorkerReadTypeASKOnly`. The app serializes starts/stops; the two workers never run together. Automatic mode starts native 134200 Hz and alternates with 125000 Hz after a configurable dwell. Capture and carrier are stopped before each change, with partial decode state discarded.
+
+UI/SD operations stay on the dispatcher thread; acquisition and decoding run off the UI thread. Cancel, restart and exit stop and join before freeing callback context or reading final dictionary data. See [carrier control](carrier_control.md), [SDK capability report](sdk_exports.md) and [native worker evidence](native-worker-evidence.md) for ownership, buffering, timer calculations and limitations.
 
 `src/pet_core.c` contains firmware-independent identifier parsing, profile/history rules, the versioned data codec, exports and scan lifecycle policy. It does not decode RF. The app uses that same code on the device; host tests do not substitute another implementation.
 
@@ -38,6 +45,14 @@ The app stores settings, profiles and history together in `/ext/apps_data/pet_ch
 | Scan history | Latest 128 saved scans. Oldest scan rolls off at capacity. |
 | First/last seen | Device RTC timestamps; unknown values remain zero/explicitly unknown. |
 | Settings | Ten boolean options, saved with the database. |
+
+Scanner configuration is stored separately as `scanner.cfg`, with `scanner.tmp`/`scanner.bak` recoverable replacement. Its fixed, versioned `PSC1` format does not change the existing `PET1` database or ten boolean settings. Missing configuration selects Firmware Compatibility, five-second automatic dwell and diagnostics off. Corrupt scanner configuration is preserved; scanner settings remain RAM-only until the corrupt file is backed up and recovered manually. Old profile/history files retain their existing codec.
+
+## Scanner settings and diagnostics
+
+Settings exposes Firmware/Native backend, native 134200/125000 Hz carrier, automatic switching and 5/10/15-second dwell. Firmware Compatibility stays the default pending hardware validation. Selecting Native or Automatic is explicit; initialization failures never silently change frequency/backend.
+
+Diagnostics are opt-in and default off. Enabling them exposes detailed timer/counter data; cheap thread-safe counters remain available internally without ISR logging. View/export separates build SDK identity from runtime firmware identity and reports requested/calculated frequency, scan duration, available acquisition/decoder/validation counters, switches and lifecycle/error state. Physical frequency, amplitude, range and RSSI are unavailable. Firmware-worker private acquisition counters are unavailable rather than inferred from native counters. Export writes local `diagnostics.txt` through `diagnostics.tmp`/`diagnostics.bak`; it makes no network request.
 
 Auto-save defaults on. With auto-save off, a detection is not recorded until Save / open pet profile. First/last seen describe saved observations, not the chip's creation date. Incorrect device time produces incorrect dates; set the Flipper clock before scanning.
 
@@ -61,3 +76,11 @@ python3 scripts/build.py
 ```
 
 The tests compile and exercise the actual portable core with sanitizers, and parse the generated CSV/JSON independently. Their scope includes identifier boundaries, profile identity/dates/capacity, truncation/corruption rejection, exports, duplicate suppression, timeout, cancellation and automatic resume. Firmware compilation checks the app's imports against the selected SDK. Neither establishes device UI behavior, SD fault behavior or RF performance. See the [hardware checklist](hardware_validation.md).
+
+Native tests compile the production scanner backend with mocked Furi/HAL interfaces and sanitizers. They exercise timer calculations, mode selection, switching, initialization/cancellation/cleanup, buffering and repeat validation without emitting RF. To additionally feed synthetic timings through the unmodified pinned Momentum FDX-B decoder and bit library, provide the firmware research checkout and installed pinned SDK:
+
+```sh
+PET_FIRMWARE_REPO=/path/to/Momentum-Firmware python3 tests/run_tests.py
+```
+
+The extended harness extracts source from the pinned commit, not the checkout's working-tree decoder. These are synthetic software tests, not evidence of a measured carrier or a successful physical transponder read.

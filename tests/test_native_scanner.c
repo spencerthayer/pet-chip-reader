@@ -1,0 +1,459 @@
+#define _POSIX_C_SOURCE 200809L
+#include "../src/rfid/scanner_backend.h"
+#include <furi.h>
+#include <furi_hal.h>
+#include <lfrfid/lfrfid_worker.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
+#include <math.h>
+#ifdef PET_REAL_FDXB
+#include <toolbox/protocols/protocol.h>
+extern const ProtocolBase protocol_fdx_b;
+#endif
+
+struct FuriMutex { pthread_mutex_t native; };
+struct FuriThread {
+    pthread_t native;
+    FuriThreadCallback callback;
+    void* context;
+    bool joined;
+};
+struct LFRFIDWorker { bool started, stopped, joined; };
+struct ProtocolDict {
+    uint8_t data[11];
+    uint32_t frames, feeds, starts;
+    size_t size;
+#ifdef PET_REAL_FDXB
+    void* decoder;
+    void* encoder;
+#endif
+};
+
+enum {StageEntry = 1, StageCarrier, StageStabilize, StageDecoder, StageCapture, StageReading,
+      StageFirmwareAlloc, StageFirmwareStarted, StageFirmwareRead, StageDrop};
+enum {ScenarioQuiet, ScenarioFrames, ScenarioChanged, ScenarioOverflow, ScenarioNoise,
+      ScenarioReal, ScenarioBadCRC, ScenarioBadControl};
+static atomic_uint ticks;
+static atomic_int capture_starts, carrier_starts, firmware_reads, stage_seen, join_started;
+static atomic_bool tim1, tim2;
+static atomic_int insomnia;
+static pthread_mutex_t critical = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t gate_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gate_cond = PTHREAD_COND_INITIALIZER;
+static int gate_stage;
+static int gate_min_carriers;
+static bool gate_open;
+static bool fail_mutex, fail_thread, fail_firmware, capture_becomes_busy;
+static int scenario;
+static uint32_t generated, initial_overflow_frames;
+static char lifecycle[128];
+static size_t lifecycle_size;
+static float frequencies[16];
+static FuriHalRfidReadCaptureCallback capture_cb;
+static void* capture_context;
+static LFRFIDWorkerReadCallback firmware_cb;
+static void* firmware_context;
+static ProtocolDict* active_dict;
+uint32_t SystemCoreClock = 64000000;
+
+static void stage(int value) {
+    pthread_mutex_lock(&gate_mutex);
+    if(value == gate_stage && atomic_load(&carrier_starts) >= gate_min_carriers) {
+        atomic_store(&stage_seen, value);
+        pthread_cond_broadcast(&gate_cond);
+        while(!gate_open) pthread_cond_wait(&gate_cond, &gate_mutex);
+    }
+    pthread_mutex_unlock(&gate_mutex);
+}
+static void record(char value) {
+    assert(lifecycle_size + 1 < sizeof(lifecycle));
+    lifecycle[lifecycle_size++] = value;
+    lifecycle[lifecycle_size] = 0;
+}
+static void pair(uint32_t pulse, uint32_t period) {
+    assert(capture_cb);
+    capture_cb(true, pulse, capture_context);
+    capture_cb(false, period, capture_context);
+}
+static void generate(void) {
+    if(!capture_cb) return;
+    stage(StageReading);
+    switch(scenario) {
+    case ScenarioFrames:
+    case ScenarioChanged:
+        if(generated < 8) { pair(128, 256); generated++; }
+        break;
+    case ScenarioOverflow:
+        if(atomic_load(&capture_starts) == 1) {
+            if(generated < 3) {
+                pair(128, 256);
+                generated++;
+            } else if(generated == 3) {
+                initial_overflow_frames = active_dict->frames;
+                for(unsigned i = 0; i < 600; i++) pair(128, 256);
+                generated++;
+            }
+        } else if(generated < 7) {
+            pair(128, 256);
+            generated++;
+        }
+        break;
+    case ScenarioNoise:
+        if(generated++ == 0) {
+            capture_cb(true, 16, capture_context);
+            capture_cb(false, 256, capture_context); /* dropped with noise */
+            capture_cb(false, 256, capture_context); /* orphan period */
+            capture_cb(true, 128, capture_context);
+            capture_cb(true, 128, capture_context); /* duplicate positive */
+            capture_cb(false, 256, capture_context);
+            pair(128, 128); /* no negative width */
+            pair(128, 127); /* avoid unsigned underflow */
+            pair(128, 256); /* one complete valid pair */
+        }
+        break;
+#ifdef PET_REAL_FDXB
+    case ScenarioReal:
+    case ScenarioBadCRC:
+    case ScenarioBadControl:
+        for(unsigned i = 0; i < 16; i++) {
+            LevelDuration positive = protocol_fdx_b.encoder.yield(active_dict->encoder);
+            LevelDuration negative = protocol_fdx_b.encoder.yield(active_dict->encoder);
+            assert(level_duration_get_level(positive));
+            assert(!level_duration_get_level(negative));
+            uint32_t pulse = level_duration_get_duration(positive) * 8u;
+            uint32_t low = level_duration_get_duration(negative) * 8u;
+            pair(pulse, pulse + low);
+        }
+        break;
+#endif
+    default: break;
+    }
+}
+
+void mock_critical_enter(void) { pthread_mutex_lock(&critical); }
+void mock_critical_exit(void) { pthread_mutex_unlock(&critical); }
+uint32_t furi_get_tick(void) { return atomic_load(&ticks); }
+uint32_t furi_kernel_get_tick_frequency(void) { return 1000; }
+void furi_delay_ms(uint32_t ms) {
+    atomic_fetch_add(&ticks, ms);
+    if(tim1 && !capture_cb) stage(StageStabilize);
+    if(!tim1 && atomic_load(&carrier_starts)) stage(StageDrop);
+    generate();
+    if(firmware_cb && scenario == ScenarioFrames) {
+        LFRFIDWorkerReadCallback cb = firmware_cb;
+        firmware_cb = NULL;
+        cb(LFRFIDWorkerReadDone, 0, firmware_context);
+    }
+    struct timespec pause = {.tv_nsec = 10000};
+    nanosleep(&pause, NULL);
+}
+FuriMutex* furi_mutex_alloc(FuriMutexType type) {
+    UNUSED(type);
+    if(fail_mutex) return NULL;
+    FuriMutex* mutex = calloc(1, sizeof(*mutex));
+    assert(mutex && !pthread_mutex_init(&mutex->native, NULL));
+    return mutex;
+}
+FuriStatus furi_mutex_acquire(FuriMutex* mutex, uint32_t timeout) {
+    UNUSED(timeout); return pthread_mutex_lock(&mutex->native);
+}
+FuriStatus furi_mutex_release(FuriMutex* mutex) { return pthread_mutex_unlock(&mutex->native); }
+void furi_mutex_free(FuriMutex* mutex) {
+    assert(!pthread_mutex_destroy(&mutex->native)); free(mutex);
+}
+FuriThread* furi_thread_alloc_ex(const char* name, uint32_t stack, FuriThreadCallback cb, void* ctx) {
+    UNUSED(name); UNUSED(stack);
+    if(fail_thread) return NULL;
+    FuriThread* thread = calloc(1, sizeof(*thread));
+    assert(thread); thread->callback = cb; thread->context = ctx;
+    return thread;
+}
+static void* thread_entry(void* context) {
+    FuriThread* thread = context;
+    stage(StageEntry);
+    thread->callback(thread->context);
+    return NULL;
+}
+void furi_thread_start(FuriThread* thread) {
+    assert(!pthread_create(&thread->native, NULL, thread_entry, thread));
+}
+bool furi_thread_join(FuriThread* thread) {
+    atomic_fetch_add(&join_started, 1);
+    assert(!pthread_join(thread->native, NULL)); thread->joined = true; return true;
+}
+void furi_thread_free(FuriThread* thread) { assert(thread->joined); free(thread); }
+bool furi_hal_bus_is_enabled(FuriHalBus bus) { return bus == FuriHalBusTIM1 ? tim1 : tim2; }
+void furi_hal_rfid_tim_read_start(float hz, float duty) {
+    assert(!tim1 && !tim2 && duty == 0.5f);
+    int index = atomic_fetch_add(&carrier_starts, 1);
+    assert(index < (int)COUNT_OF(frequencies)); frequencies[index] = hz;
+    tim1 = true; record('A'); stage(StageCarrier);
+}
+void furi_hal_rfid_tim_read_stop(void) {
+    assert(tim1 && !capture_cb); tim1 = false; record('a');
+}
+void furi_hal_rfid_pins_reset(void) { assert(!tim1 && !capture_cb); record('p'); }
+void furi_hal_rfid_tim_read_capture_start(FuriHalRfidReadCaptureCallback cb, void* context) {
+    assert(tim1 && !tim2 && !capture_cb);
+    tim2 = true; capture_cb = cb; capture_context = context;
+    atomic_fetch_add(&capture_starts, 1); record('C'); stage(StageCapture);
+}
+void furi_hal_rfid_tim_read_capture_stop(void) {
+    assert(tim2 && capture_cb); capture_cb = NULL; capture_context = NULL;
+    tim2 = false; record('c');
+}
+void furi_hal_power_insomnia_enter(void) { assert(atomic_fetch_add(&insomnia, 1) == 0); }
+void furi_hal_power_insomnia_exit(void) { assert(atomic_fetch_sub(&insomnia, 1) == 1); }
+size_t protocol_dict_get_data_size(ProtocolDict* dict, size_t protocol) {
+    assert(protocol == 0); return dict->size;
+}
+uint32_t protocol_dict_get_validate_count(ProtocolDict* dict, size_t protocol) {
+    UNUSED(dict); assert(protocol == 0); return 3;
+}
+void protocol_dict_get_data(ProtocolDict* dict, size_t protocol, uint8_t* data, size_t size) {
+    assert(protocol == 0 && size == 11);
+#ifdef PET_REAL_FDXB
+    if(dict->decoder) memcpy(dict->data, protocol_fdx_b.get_data(dict->decoder), size);
+#endif
+    memcpy(data, dict->data, size);
+}
+void protocol_dict_decoders_start(ProtocolDict* dict) {
+    dict->starts++;
+    if(capture_becomes_busy) tim2 = true;
+    stage(StageDecoder);
+#ifdef PET_REAL_FDXB
+    if(dict->decoder) protocol_fdx_b.decoder.start(dict->decoder);
+#endif
+}
+ProtocolId protocol_dict_decoders_feed_by_id(ProtocolDict* dict, size_t protocol, bool level, uint32_t duration) {
+    assert(protocol == 0); dict->feeds++;
+#ifdef PET_REAL_FDXB
+    if(dict->decoder) {
+        if(protocol_fdx_b.decoder.feed(dict->decoder, level, duration)) { dict->frames++; return 0; }
+        return PROTOCOL_NO;
+    }
+#endif
+    assert(duration == 128);
+    if(level) return PROTOCOL_NO;
+    dict->frames++;
+    /* Four equal frames must follow the changed candidate, not just four total. */
+    dict->data[0] = scenario == ScenarioChanged && dict->frames >= 3 ? 2 : 1;
+    return 0;
+}
+LFRFIDWorker* lfrfid_worker_alloc(ProtocolDict* dict) {
+    UNUSED(dict); stage(StageFirmwareAlloc);
+    return fail_firmware ? NULL : calloc(1, sizeof(LFRFIDWorker));
+}
+void lfrfid_worker_free(LFRFIDWorker* worker) {
+    assert(!worker->started || worker->joined); record('f'); free(worker);
+}
+void lfrfid_worker_start_thread(LFRFIDWorker* worker) {
+    worker->started = true; stage(StageFirmwareStarted);
+}
+void lfrfid_worker_read_start(LFRFIDWorker* worker, LFRFIDWorkerReadType type, LFRFIDWorkerReadCallback cb, void* ctx) {
+    assert(worker->started && type == LFRFIDWorkerReadTypeASKOnly && !tim1 && !tim2);
+    firmware_cb = cb; firmware_context = ctx;
+    atomic_fetch_add(&firmware_reads, 1); stage(StageFirmwareRead);
+}
+void lfrfid_worker_stop(LFRFIDWorker* worker) { worker->stopped = true; record('s'); }
+void lfrfid_worker_stop_thread(LFRFIDWorker* worker) {
+    assert(worker->stopped); worker->joined = true; firmware_cb = NULL; firmware_context = NULL; record('j');
+}
+
+static void reset(void) {
+    assert(!tim1 && !tim2 && !capture_cb);
+    assert(atomic_load(&insomnia) == 0);
+    atomic_store(&ticks, 0); atomic_store(&capture_starts, 0); atomic_store(&carrier_starts, 0);
+    atomic_store(&firmware_reads, 0); atomic_store(&stage_seen, 0); atomic_store(&join_started, 0);
+    gate_stage = 0; gate_min_carriers = 0; gate_open = false; fail_mutex = fail_thread = fail_firmware = false;
+    capture_becomes_busy = false; scenario = ScenarioQuiet; generated = 0;
+    initial_overflow_frames = 0; lifecycle_size = 0; lifecycle[0] = 0;
+    firmware_cb = NULL; firmware_context = NULL; SystemCoreClock = 64000000;
+}
+static PetScannerStatus await_terminal(PetScanner* scanner) {
+    PetScannerStatus status;
+    for(unsigned i = 0; i < 20000; i++) {
+        pet_scanner_get_status(scanner, &status);
+        if(status.cleanup_complete) {
+            pet_scanner_stop(scanner);
+            assert(atomic_load(&insomnia) == 0);
+            return status;
+        }
+        struct timespec pause = {.tv_nsec = 100000}; nanosleep(&pause, NULL);
+    }
+    assert(!"scanner failed to terminate"); return status;
+}
+static PetScannerConfig config(PetScannerMode mode, uint32_t timeout) {
+    return (PetScannerConfig){.mode = mode, .dwell_ms = 5000, .timeout_ms = timeout, .diagnostics = true};
+}
+static PetScanner* allocate(ProtocolDict* dict) {
+    memset(dict, 0, sizeof(*dict)); dict->size = 11; active_dict = dict;
+    PetScanner* scanner = pet_scanner_alloc(dict); assert(scanner); return scanner;
+}
+static void* stop_thread(void* context) { pet_scanner_stop(context); return NULL; }
+static void* free_thread(void* context) { pet_scanner_free(context); return NULL; }
+static void cancel_at(int target, PetScannerMode mode, int min_carriers) {
+    reset(); gate_stage = target; gate_min_carriers = min_carriers;
+    ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+    PetScannerConfig cfg = config(mode, 0); assert(pet_scanner_start(scanner, &cfg));
+    pthread_mutex_lock(&gate_mutex);
+    while(atomic_load(&stage_seen) != target) pthread_cond_wait(&gate_cond, &gate_mutex);
+    pthread_mutex_unlock(&gate_mutex);
+    bool free_active = target == StageReading;
+    pthread_t stopper;
+    assert(!pthread_create(&stopper, NULL, free_active ? free_thread : stop_thread, scanner));
+    while(!atomic_load(&join_started)) { struct timespec p = {.tv_nsec = 10000}; nanosleep(&p, NULL); }
+    pthread_mutex_lock(&gate_mutex); gate_open = true;
+    pthread_cond_broadcast(&gate_cond); pthread_mutex_unlock(&gate_mutex);
+    assert(!pthread_join(stopper, NULL));
+    assert(!tim1 && !tim2 && !capture_cb && atomic_load(&insomnia) == 0);
+    if(free_active) return;
+    PetScannerStatus status; pet_scanner_get_status(scanner, &status);
+    assert(status.state == PetScannerStopped && status.cleanup_complete);
+    ProtocolId id; assert(!pet_scanner_take_result(scanner, &id));
+    assert(!tim1 && !tim2 && !capture_cb);
+    if(target == StageFirmwareStarted) assert(firmware_reads == 0);
+    pet_scanner_stop(scanner); pet_scanner_free(scanner);
+}
+static void test_config_and_faults(void) {
+    reset(); ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+    PetScannerConfig cfg = config((PetScannerMode)99, 1000);
+    assert(!pet_scanner_start(scanner, &cfg));
+    cfg = config(PetScannerAutomatic, 1000); cfg.dwell_ms = 0;
+    assert(!pet_scanner_start(scanner, &cfg));
+    cfg = config(PetScannerNativeFDXB, 1000); dict.size = 10;
+    assert(!pet_scanner_start(scanner, &cfg)); dict.size = 11;
+    SystemCoreClock = 32000000; assert(!pet_scanner_start(scanner, &cfg)); SystemCoreClock = 64000000;
+    fail_thread = true; assert(!pet_scanner_start(scanner, &cfg)); fail_thread = false;
+    tim1 = true; assert(pet_scanner_start(scanner, &cfg));
+    PetScannerStatus s = await_terminal(scanner); assert(s.state == PetScannerError && tim1 && !lifecycle_size);
+    tim1 = false; tim2 = true; assert(pet_scanner_start(scanner, &cfg));
+    s = await_terminal(scanner); assert(s.state == PetScannerError && tim2 && !lifecycle_size); tim2 = false;
+    capture_becomes_busy = true; assert(pet_scanner_start(scanner, &cfg));
+    s = await_terminal(scanner); assert(s.state == PetScannerError && tim2 && !tim1);
+    assert(strcmp(lifecycle, "Aap") == 0); tim2 = false;
+    pet_scanner_free(scanner);
+    reset(); fail_mutex = true; assert(!pet_scanner_alloc(&dict)); assert(!pet_scanner_alloc(NULL));
+    reset(); scanner = allocate(&dict); fail_firmware = true;
+    cfg = config(PetScannerFirmware, 1000); assert(pet_scanner_start(scanner, &cfg));
+    s = await_terminal(scanner); assert(s.state == PetScannerError && s.cleanup_complete);
+    pet_scanner_free(scanner);
+}
+static void test_policy_and_results(void) {
+    for(int mode = PetScannerFirmware; mode <= PetScannerAutomatic; mode++) {
+        reset(); scenario = ScenarioFrames;
+        ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+        PetScannerConfig cfg = config((PetScannerMode)mode, 1000);
+        assert(pet_scanner_start(scanner, &cfg));
+        assert(!pet_scanner_start(scanner, &cfg));
+        ProtocolDict other_dict = {.size = 11}; PetScanner* other = pet_scanner_alloc(&other_dict);
+        assert(!pet_scanner_start(other, &cfg)); pet_scanner_free(other);
+        PetScannerStatus s = await_terminal(scanner);
+        assert(s.state == PetScannerDetected && s.validated_detections == 1 && s.cleanup_complete);
+        assert(s.requested_hz == (mode == PetScannerNativeFDXB || mode == PetScannerAutomatic ? 134200u : 125000u));
+        assert(s.timer_clock_hz == 64000000 && s.prescaler == 0);
+        assert(s.autoreload == (s.requested_hz == 125000 ? 511u : 475u));
+        assert(s.compare == (s.requested_hz == 125000 ? 255u : 237u));
+        assert(fabs(s.calculated_hz - (s.requested_hz == 125000 ? 125000.0 : 134453.781512605)) < 0.001);
+        assert(s.time_to_first_ms <= s.scan_duration_ms);
+        ProtocolId id = -1; assert(pet_scanner_take_result(scanner, &id) && id == 0);
+        assert(!pet_scanner_take_result(scanner, &id));
+        if(mode == PetScannerFirmware) assert(strcmp(lifecycle, "sjf") == 0 && !carrier_starts);
+        else assert(dict.frames == 4 && s.decoder_events == 4 && strcmp(lifecycle, "ACcap") == 0);
+        scenario = ScenarioQuiet; cfg.timeout_ms = 250; cfg.diagnostics = false;
+        assert(pet_scanner_start(scanner, &cfg));
+        s = await_terminal(scanner);
+        assert(s.state == PetScannerTimedOut && s.validated_detections == 0);
+        assert(!pet_scanner_take_result(scanner, &id));
+        pet_scanner_free(scanner);
+    }
+    reset(); ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+    PetScannerConfig cfg = config(PetScannerAutomatic, 10400);
+    assert(pet_scanner_start(scanner, &cfg)); PetScannerStatus s = await_terminal(scanner);
+    assert(s.state == PetScannerTimedOut && s.frequency_switches == 2 && carrier_starts == 3);
+    assert(frequencies[0] == 134200 && frequencies[1] == 125000 && frequencies[2] == 134200);
+    assert(strcmp(lifecycle, "ACcapACcapAap") == 0); pet_scanner_free(scanner);
+    reset(); scanner = allocate(&dict); cfg = config(PetScannerNativeStandard, 950);
+    atomic_store(&ticks, UINT32_MAX - 500u); assert(pet_scanner_start(scanner, &cfg));
+    s = await_terminal(scanner); assert(s.state == PetScannerTimedOut && s.scan_duration_ms >= 950);
+    assert(carrier_starts == 1); pet_scanner_free(scanner);
+}
+static void test_noise_change_overflow(void) {
+    int cases[] = {ScenarioNoise, ScenarioChanged, ScenarioOverflow};
+    for(size_t i = 0; i < COUNT_OF(cases); i++) {
+        reset(); scenario = cases[i]; ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+        PetScannerConfig cfg = config(PetScannerNativeFDXB, 1600);
+        assert(pet_scanner_start(scanner, &cfg)); PetScannerStatus s = await_terminal(scanner);
+        if(scenario == ScenarioNoise) {
+            assert(s.state == PetScannerTimedOut && dict.feeds == 2 && dict.frames == 1);
+            assert(s.acquisition_events == 12);
+        } else if(scenario == ScenarioChanged) {
+            assert(s.state == PetScannerDetected && dict.frames == 6 && dict.data[0] == 2);
+        } else {
+            assert(initial_overflow_frames == 3 && s.overruns == 88 && capture_starts == 2);
+            assert(s.state == PetScannerTimedOut && dict.frames == 6 && s.validated_detections == 0);
+            assert(strcmp(lifecycle, "ACcapACcap") == 0);
+        }
+        pet_scanner_free(scanner);
+    }
+}
+
+#ifdef PET_REAL_FDXB
+/* Only rendering/storage dependencies are stubbed. Encoder, decoder, CRC and
+ * bit operations come unmodified from the pinned firmware source at test time. */
+void* furi_record_open(const char* name) { UNUSED(name); return NULL; }
+void furi_record_close(const char* name) { UNUSED(name); }
+FuriString* furi_string_alloc(void) { return NULL; }
+void furi_string_free(FuriString* string) { UNUSED(string); }
+const char* furi_string_get_cstr(FuriString* string) { UNUSED(string); return ""; }
+void furi_string_printf(FuriString* string, const char* format, ...) { UNUSED(string); UNUSED(format); }
+void furi_string_cat_printf(FuriString* string, const char* format, ...) { UNUSED(string); UNUSED(format); }
+void furi_string_cat(FuriString* string, const char* value) { UNUSED(string); UNUSED(value); }
+bool iso_3166_get_full_name(void* storage, uint16_t code, FuriString* string) { UNUSED(storage); UNUSED(code); UNUSED(string); return false; }
+bool iso_3166_get_two_letter(void* storage, uint16_t code, FuriString* string) { UNUSED(storage); UNUSED(code); UNUSED(string); return false; }
+int furi_hal_rtc_get_locale_units(void) { return 0; }
+static void test_real_decoder(void) {
+    for(int kind = ScenarioReal; kind <= ScenarioBadControl; kind++) {
+        reset(); scenario = kind; ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+        dict.decoder = protocol_fdx_b.alloc(); dict.encoder = protocol_fdx_b.alloc();
+        uint8_t expected[11] = {0xDE,0xC0,0,0,0x2F,0xB8,0,1,0,0,0};
+        memcpy(protocol_fdx_b.get_data(dict.encoder), expected, sizeof(expected));
+        assert(protocol_fdx_b.encoder.start(dict.encoder));
+        /* These fields are only used by a test fixture to corrupt over-air bits.
+         * The decoder itself remains the real, unmodified firmware function. */
+        if(kind != ScenarioReal) {
+            struct EncoderLayout { bool last_short, last_level; size_t encoded_index; uint8_t encoded[18]; };
+            struct EncoderLayout* encoder = dict.encoder;
+            unsigned bit = kind == ScenarioBadCRC ? 84u : 11u;
+            encoder->encoded[bit / 8] ^= (uint8_t)(1u << (7u - bit % 8));
+        }
+        PetScannerConfig cfg = config(PetScannerNativeFDXB, 2000);
+        assert(pet_scanner_start(scanner, &cfg)); PetScannerStatus s = await_terminal(scanner);
+        if(kind == ScenarioReal) {
+            assert(s.state == PetScannerDetected && dict.frames == 4);
+            assert(memcmp(dict.data, expected, sizeof(expected)) == 0);
+            ProtocolId id; assert(pet_scanner_take_result(scanner, &id) && id == 0);
+        } else {
+            assert(s.state == PetScannerTimedOut && dict.frames == 0 && s.validated_detections == 0);
+        }
+        protocol_fdx_b.free(dict.decoder); protocol_fdx_b.free(dict.encoder);
+        pet_scanner_free(scanner);
+    }
+}
+#endif
+
+int main(void) {
+    test_config_and_faults(); test_policy_and_results(); test_noise_change_overflow();
+    for(int stage_id = StageEntry; stage_id <= StageReading; stage_id++) cancel_at(stage_id, PetScannerNativeFDXB, 0);
+    for(int stage_id = StageFirmwareAlloc; stage_id <= StageFirmwareRead; stage_id++) cancel_at(stage_id, PetScannerFirmware, 0);
+    cancel_at(StageDrop, PetScannerAutomatic, 1);
+    cancel_at(StageCarrier, PetScannerAutomatic, 2);
+    cancel_at(StageCapture, PetScannerAutomatic, 2);
+#ifdef PET_REAL_FDXB
+    test_real_decoder();
+    puts("native scanner: pinned firmware FDX-B timings, CRC and control rejection passed");
+#endif
+    puts("native scanner: HAL seams, cancellation stages, auto policy, overflow, validation and cleanup passed");
+    return 0;
+}

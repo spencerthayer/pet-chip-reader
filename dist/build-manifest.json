@@ -11,7 +11,19 @@
   "toolchain_version": "39",
   "source_date_epoch": 1767224159,
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "4a81cc861f04e858f36860aafa1c336733487b8a437a01ac83e5cc9d3ac55f2e",
-  "artifact_bytes": 31356,
-  "hardware_validation": "Not tested on physical hardware"
+  "artifact_sha256": "bda738918856c697785bd54f7bbd1987c63ebef7e22b03cc4447060a16caeca8",
+  "artifact_bytes": 47728,
+  "hardware_validation": "Not tested on physical hardware",
+  "scanner_modes": [
+    "Firmware Compatibility",
+    "FDX-B Native",
+    "Standard Native",
+    "Automatic"
+  ],
+  "default_scanner_mode": "Firmware Compatibility",
+  "native_requested_carriers_hz": [
+    125000,
+    134200
+  ],
+  "physical_carrier_measurement": "Not measured"
 }

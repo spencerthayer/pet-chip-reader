@@ -8,7 +8,7 @@ These are illustrations of the 128×64 layout, not captured device screenshots. 
 
 Home offers **Scan FDX-B**, **Pet profiles**, **Scan history**, **Settings**, and **Help / storage status**. Use Up/Down and OK to select. Back returns to the prior screen; Back at home exits.
 
-During scanning, the chip/wave animation advances and elapsed seconds are shown. The instruction is to hold still for three seconds at very close range. Left cancels; Right restarts. Back also cancels. There is no signal meter. Continuous mode has no timeout. Disabling it selects a 30-second attempt.
+During scanning, animation and elapsed seconds show activity. The active backend and requested carrier are displayed, not a proximity meter. Hold close and still. Left cancels; Right restarts; Back also cancels. Continuous mode has no total timeout; disabling it selects a 30-second attempt. Automatic frequency switching has a separate dwell timer and tears down acquisition/carrier between sessions.
 
 A validated result shows the chip ID (or the configured hidden-ID label), allocation information and actions. A saved pet name can replace the result heading. Left restarts; Right opens Actions. Actions includes details/raw data, the AAHA URL, save/open profile and scan again. When auto resume is on, open Actions within the three-second result interval to stop automatic scanning.
 
@@ -18,7 +18,7 @@ Details scroll through decoded fields, raw bytes and saved profile dates/notes. 
 
 Pet profiles opens saved names or IDs. A profile offers details, name editing, notes editing, lookup and confirmed deletion. Deleting a profile also deletes its saved scan observations. Scan history lists recent saved IDs newest first; select an observation for its details and date.
 
-Settings uses Left/Right to switch values and OK for action rows. All switches are saved with the local database:
+Settings uses Left/Right to switch values and OK for action rows. Original switches are saved with the local database; scanner configuration is saved separately:
 
 | Option | Default | Effect |
 | --- | --- | --- |
@@ -30,6 +30,13 @@ Settings uses Left/Right to switch values and OK for action rows. All switches a
 | Show full ID | On | Show full identifier on the result/details screens. |
 | Show decoded fields | On | Show allocation, flags and applicable temperature details. |
 | Show pet names | On | Show saved names where configured. |
+| Scanner backend | Firmware | Retained 125 kHz compatibility worker or application-owned Native worker. |
+| Native carrier | 134200 Hz | Native FDX-B (134200 requested) or Standard (125000 requested). Changing it explicitly selects Native. |
+| Auto switching | Off | When enabled, selects Native Automatic, starting at 134200 then alternating 125000 Hz. |
+| Auto dwell | 5 seconds | Select 5, 10 or 15 seconds per frequency before switching. |
+| Diagnostics | Off | Opt-in counters and diagnostic view/export; no ISR file logging. |
+
+The scanner settings use a separate versioned file; the original database/settings format is unchanged. **View scan diagnostics** shows the current/last scan. **Export scan diagnostics** writes `diagnostics.txt` in the app data directory or displays a storage error. Build SDK identity and runtime firmware identity are separate. Requested/carrier calculations are not physical measurements. Unavailable measurements are explicitly marked unavailable. Busy or unsupported native hardware produces an error; choose Firmware Compatibility manually instead of a silent fallback.
 
 These display switches are not privacy protection or access controls. Lookup, raw data, names/notes, exports and other screens can still reveal data. Use physical control of the Flipper and SD card to protect records.
 

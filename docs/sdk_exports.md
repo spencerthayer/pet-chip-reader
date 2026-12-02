@@ -1,0 +1,27 @@
+# Standalone SDK capability report
+
+Target: Momentum mntm-012, API 87.1. Evidence: `api_symbols.csv` from the SDK whose digest is pinned in `scripts/firmware.lock.json`. A `+` entry is an exported API; declarations alone are insufficient. Final artifact validation uses `STRICT_FAP_IMPORT_CHECK=1` and the SDK's APPCHK. This table is a feasibility report, not an assertion of physical RF performance.
+
+| Required capability | Symbol(s) | Pinned export | Use / alternative |
+| --- | --- | --- | --- |
+| Carrier and antenna setup | `furi_hal_rfid_tim_read_start(float, float)` | `+` | Native 125000 or 134200 Hz, existing 0.5 duty argument |
+| Stop carrier | `furi_hal_rfid_tim_read_stop`, `furi_hal_rfid_pins_reset` | `+` | Stop before releasing callback context |
+| Pause/resume PWM | `furi_hal_rfid_tim_read_pause`, `furi_hal_rfid_tim_read_continue` | `+` | Available; not a substitute for teardown at frequency changes |
+| Timer capture + comparator start | `furi_hal_rfid_tim_read_capture_start` | `+` | HAL installs TIM2 ISR and enables COMP1 |
+| Capture/comparator stop + ISR detach | `furi_hal_rfid_tim_read_capture_stop` | `+` | HAL unregisters TIM2 ISR and disables capture peripheral |
+| Direct comparator access | `furi_hal_rfid_comp_start`, `furi_hal_rfid_comp_stop`, `furi_hal_rfid_comp_set_callback` | `+` | Available; timer capture path already manages comparator |
+| Raw period/compare setters | `furi_hal_rfid_set_read_period`, `furi_hal_rfid_set_read_pulse` | `+` | Available but not used to retune an active worker |
+| DMA emulation | `furi_hal_rfid_tim_emulate_dma_start`, `furi_hal_rfid_tim_emulate_dma_stop` | `+` | Not read acquisition. Never used by this read-only app |
+| Peripheral state | `furi_hal_bus_is_enabled` | `+` | Busy preflight, not a global reservation API |
+| System-wide RFID initialization | `furi_hal_rfid_init` | `-` | Not callable. Firmware initializes RFID at boot; application must not initialize it again |
+| Decoder descriptor | `lfrfid_protocols` | `+` variable | Borrow FDX-B descriptor into one-protocol dictionary |
+| Decoder initialization/input | `protocol_dict_decoders_start`, `protocol_dict_decoders_feed_by_feature`, `protocol_dict_decoders_feed_by_id`, `protocol_dict_decoders_feed` | `+` | Reuse firmware demodulation/CRC/control validation |
+| Decoded bytes and repeat threshold | `protocol_dict_get_data`, `protocol_dict_get_data_size`, `protocol_dict_get_validate_count` | `+` | Preserve raw bytes and existing worker's repeat threshold |
+| Dictionary lifetime/rendering | `protocol_dict_alloc`, `protocol_dict_free`, `protocol_dict_render_data` | `+` | Existing app parser/results stay shared |
+| Firmware compatibility backend | `lfrfid_worker_alloc`, `lfrfid_worker_start_thread`, `lfrfid_worker_read_start`, `lfrfid_worker_stop`, `lfrfid_worker_stop_thread`, `lfrfid_worker_free` | `+` | Retained ASKOnly 125 kHz path |
+| Unleashed ASK134 mode | `LFRFIDWorkerReadTypeASK134` | Not part of Momentum API | Reference configuration only; not imported |
+| Firmware private buffer/varint worker internals | `buffer_stream_*`, `varint_pair_*` | Not exported in this SDK | Application-owned bounded acquisition buffering; no private-address resolution |
+| Exclusive RFID reservation | No universal RFID acquire/release function found | Unavailable | Application serializes its backends and checks busy timer buses; no hardcoded registers or firmware patch |
+| RSSI, physical frequency or field amplitude | No measurement API in this read path | Unavailable | Explicitly unmeasured, no proximity/confidence display |
+
+Exact timer and acquisition semantics, source links and quantization are in [carrier control](carrier_control.md). Exported APIs make the standalone read pipeline possible. They do not provide a general coexistence guarantee against arbitrary background code using the same comparator or timers.
