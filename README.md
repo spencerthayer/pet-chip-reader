@@ -1,6 +1,6 @@
 # Pet Chip Reader for Flipper Zero
 
-A native C FAP for offline FDX-B animal-chip identification, saved pet profiles and local scan history. Includes an application-owned carrier/acquisition worker alongside the firmware compatibility worker. Both reuse the firmware's public FDX-B decoder. No firmware patch, separate RF decoder, network service or RFID accessory is required by the app.
+A native C FAP for offline FDX-B animal-chip identification, saved pet profiles and local scan history. It runs an application-owned carrier/acquisition worker alongside the firmware compatibility worker. Both reuse the firmware's public FDX-B decoder. No firmware patch, network service or RFID accessory is required.
 
 **Physical reading has not been tested.** Flipper's approximately 125 kHz antenna is not optimized for 134.2 kHz animal chips. Range may be extremely short. Hold still for at least three seconds per position. A failed read does not prove an animal has no chip. Use a veterinary universal scanner for reliable identification.
 
@@ -8,36 +8,51 @@ A native C FAP for offline FDX-B animal-chip identification, saved pet profiles 
 
 *Illustrations, not device screenshots. The displayed ID is synthetic.*
 
-## Install
+## Requirements
 
-1. Use **Momentum mntm-012 on Flipper Zero f7** for the packaged artifact. Exact firmware commit: `e1784e7418d8b074e971983ceb6fef0f37e52ae4`, SDK API `87.1`.
-2. Verify [dist/pet_chip_reader.fap](dist/pet_chip_reader.fap) against [dist/SHA256SUMS](dist/SHA256SUMS), then copy it to SD path `/ext/apps/Tools/pet_chip_reader.fap` using qFlipper.
-3. Open **Apps > Tools > Pet Chip Reader > Scan FDX-B**. Left cancels, Right restarts, and Back returns. Hold the antenna very close and still.
+- Flipper Zero f7 with **Momentum mntm-012**, firmware commit `e1784e7418d8b074e971983ceb6fef0f37e52ae4`, SDK API `87.1` for the packaged FAP.
+- A microSD card in the Flipper.
+- qFlipper, or a microSD card reader, to copy the app.
 
-The [install and troubleshooting guide](docs/install.md) covers rebuilding, firmware mismatches and releases. [Firmware compatibility](docs/firmware_compatibility.md) distinguishes the shipped Momentum binary from official-firmware source compatibility. Do not bypass loader API warnings.
+The packaged FAP targets that exact Momentum release. Do not bypass loader API warnings or assume it works on a different firmware version. See [firmware compatibility](docs/firmware_compatibility.md) for source-build context.
+
+## Install the app
+
+1. Download `pet_chip_reader.fap`, `build-manifest.json` and `SHA256SUMS` from the same [GitHub release](https://github.com/spencerthayer/pet-chip-reader/releases). The repository also contains a packaged copy in `dist/`.
+2. Verify the FAP checksum from the directory containing the downloaded files:
+
+   ```sh
+   shasum -a 256 -c SHA256SUMS
+   ```
+
+   On Linux, use `sha256sum -c SHA256SUMS`.
+3. Use qFlipper's file manager to copy `pet_chip_reader.fap` to `/ext/apps/Tools/pet_chip_reader.fap` on the Flipper SD card. Alternatively, copy it to `apps/Tools/pet_chip_reader.fap` on the mounted card. Create the `Tools` directory if it does not exist.
+4. On the Flipper, open **Apps > Tools > Pet Chip Reader**.
+
+The app install does not install or update firmware. Back up app data before firmware changes, replacing the SD card, or deleting the app's data directory. For a detailed reinstall/rebuild guide, see [docs/install.md](docs/install.md).
+
+## Scan a microchip
+
+1. From the home screen, select **Scan FDX-B** and press OK.
+2. Hold the Flipper antenna very close to the animal's chip location and keep it still for at least three seconds. Move slowly between positions if no result appears.
+3. A validated result displays the chip identifier and available allocation details. Press Right for **Actions**, Left to scan again, or Back to cancel/return.
+4. Use **Actions > Save profile** to save a profile, or leave **Auto save scans** enabled in Settings. Open **Scan history** or **Pet profiles** from the home screen to revisit saved scans.
+
+Up/Down and OK navigate menus. Back returns to the previous screen; Back at home exits. During a scan, Left cancels and Right restarts. Continuous scanning is enabled by default; when disabled, each attempt ends after 30 seconds. With Auto resume enabled, scanning restarts three seconds after a result. Open Actions during that interval to stop the automatic restart.
+
+The app reads **FDX-B only**. FDX-A and HDX are not supported. Signal/LED feedback indicates signal or partial-frame activity, not a validated chip or proximity measurement. See [controls and settings](docs/ui.md) and [protocol limits](docs/supported_protocols.md).
 
 ## Look up a scanned microchip
 
-Use the [AAHA Universal Pet Microchip Lookup](https://www.aaha.org/for-veterinary-professionals/microchip-search/) on a phone or computer:
+The Flipper does not perform an online lookup. Use the [AAHA Universal Pet Microchip Lookup](https://www.aaha.org/for-veterinary-professionals/microchip-search/) on a phone or computer:
 
-1. Scan the chip, then open **Actions > Details** or **Lookup** to read its full identifier. A saved scan can also be opened from **Scan history**.
-2. Enter the full 15-digit FDX-B identifier on the AAHA website, preserving leading zeros and omitting any display separator or spaces. Do not enter the raw hexadecimal bytes.
-3. Follow the registry information returned by AAHA and contact the listed registry for recovery assistance. If nothing is found, check local pet recovery services or ask a veterinarian.
+1. Read the full 15-digit FDX-B identifier in **Actions > Details** or **Lookup**. A saved scan is available in **Scan history**.
+2. Enter the identifier exactly, including leading zeros, but omit display separators and spaces. Do not enter raw hexadecimal bytes.
+3. Follow the registry information returned by AAHA and contact that registry for recovery assistance. If no registry is found, ask a veterinarian or local pet recovery service.
 
-The Flipper does not perform the online lookup. AAHA helps identify participating registries; it does not provide a public owner-contact record. A chip identifier contains no owner contact information, and finding it does not prove ownership or registration. Use **Settings > Export history** for a local CSV/JSON copy if needed; exports can contain private pet names and notes.
+AAHA identifies participating registries; it does not provide a public owner-contact record. A chip ID contains no owner contact information and does not prove ownership or registration. **Settings > Export history** exports local CSV or JSON; exports may include private pet names and notes.
 
-## Features
-
-- Animated 128×64 scan screen, elapsed time, backend/requested-carrier display, continuous scanning, cancellation/restart, optional 30-second attempts, auto resume and duplicate suppression.
-- Leading-zero-safe chip identifiers, allocation/national fields, animal/extra flags, raw decoded bytes and firmware-recognized temperature when available. No invented RSSI.
-- Independent vibration, sound and LED settings, plus persisted display and scan preferences.
-- SD profiles with names/notes, first/last seen dates, latest 128 saved observations, auto-save, confirmed deletion, CSV/JSON export and explicit storage-error handling.
-- Offline AAHA lookup URL for manual use elsewhere. No registry access, owner details or ownership verification.
-- Experimental native 125 kHz and requested 134.2 kHz modes, automatic frequency switching, configurable dwell and opt-in diagnostic export. Firmware Compatibility remains the default.
-
-**FDX-B only.** FDX-A and HDX are not supported by this app. See [supported protocols and practical limits](docs/supported_protocols.md).
-
-## Carrier modes
+## Carrier modes and limitations
 
 | Mode | Backend | Requested carrier |
 | --- | --- | --- |
@@ -46,24 +61,26 @@ The Flipper does not perform the online lookup. AAHA helps identify participatin
 | Standard Native | Application-owned | 125000 Hz |
 | Automatic | Application-owned | 134200 Hz first, then alternating 125000 Hz |
 
-Native modes are **not hardware-verified**. The pinned HAL quantizes requested 134200 Hz to approximately **134453.78 Hz** with a 64 MHz timer clock. That is calculated, not measured. No range improvement is claimed. Default automatic dwell is five seconds; every change stops acquisition and carrier before starting a new session. See [carrier configuration](docs/carrier_control.md), [exported SDK capabilities](docs/sdk_exports.md) and the [controlled hardware comparison](docs/hardware_validation.md).
+Native modes are experimental and **not hardware-verified**. The pinned HAL calculates a carrier near 134453.78 Hz for a 134200 Hz request at a 64 MHz timer clock; this is not a physical measurement. No range improvement is claimed. Automatic mode uses a five-second default dwell. Each frequency change stops acquisition and carrier before starting a new session. Firmware Compatibility is the default and recommended starting mode. See [carrier configuration](docs/carrier_control.md) and the [hardware validation checklist](docs/hardware_validation.md).
 
-## Build and test
+## Data, privacy and troubleshooting
+
+App data is stored locally under `/ext/apps_data/pet_chip_reader/`. It may contain chip IDs, profile names and notes. Data and exported files are plaintext, not encrypted. Profiles are limited to 48, names to 32 characters and notes to 96; history keeps the latest 128 saved scans. Dates use the Flipper device clock. Back up this directory before firmware/storage changes. A corrupt existing database is preserved instead of being overwritten automatically.
+
+If a scan fails, hold still at each position, move slowly, and try a known reference tag. No read does not prove no chip is present; use a veterinary universal scanner. If the app is missing, check the `.fap` suffix, SD-card path and copy completion. For API mismatch, storage errors, diagnostic export and other issues, see [troubleshooting](docs/install.md#troubleshooting). Do not bypass loader warnings or run another RFID/iButton/NFC operation concurrently with a native scan.
+
+## Build and test from source
+
+Use macOS or Linux with Python 3.9+, `venv`, Internet access and platform archive tools. Host tests also require a C compiler with AddressSanitizer and UndefinedBehaviorSanitizer. Windows users can use Ubuntu under WSL.
 
 ```sh
 python3 tests/run_tests.py
 python3 scripts/build.py
 ```
 
-Use macOS or Linux with Python 3.9+ and `venv`; host tests also need a C compiler with AddressSanitizer and UndefinedBehaviorSanitizer. CI uses Python 3.11 on Ubuntu 24.04. The build script verifies the SDK checksum, selects the pinned Momentum SDK in a project-local uFBT directory and builds only this app with strict import checking. It does not flash a device.
+The build script verifies the pinned SDK checksum, selects its SDK in a project-local uFBT directory, and builds only this app with strict import checking. It does not flash a device. The lockfile is [scripts/firmware.lock.json](scripts/firmware.lock.json); build outputs include the FAP, a machine-readable manifest, checksums and a source/documentation ZIP in `dist/`. See [build and release details](docs/install.md#rebuild-the-pinned-release).
 
-The exact inputs are in [scripts/firmware.lock.json](scripts/firmware.lock.json). Outputs include the FAP, machine-readable [build manifest](dist/build-manifest.json), checksums and a source/documentation [release ZIP](dist/pet-chip-reader-mntm-012.zip). GitHub Actions builds pull requests and publishes those assets when a `v*` tag is pushed. No remote workflow run or publication is claimed by the local build.
-
-Host tests and SDK compilation do not validate hardware behavior. The [hardware acceptance checklist](docs/hardware_validation.md) explicitly records all device checks as not tested.
-
-## Data and documentation
-
-Data lives under `/ext/apps_data/pet_chip_reader/`. Profiles are limited to 48, names to 32 characters and notes to 96. History keeps the latest 128 saved scans. Dates come from the device clock. Names, notes, IDs and exports are plaintext local data, not encrypted. Back up the directory before firmware/storage changes. A present corrupt database is preserved rather than overwritten automatically.
+## Documentation
 
 - [Screens, controls and settings](docs/ui.md)
 - [Architecture, storage safeguards and export format](docs/architecture.md)
