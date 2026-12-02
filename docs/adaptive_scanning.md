@@ -1,5 +1,7 @@
 # Auto Detect: evidence, policy and limits
 
+Version 1.3 restores continuous firmware125 for Scan Pet after the reported 1.2 regression. The adaptive policy below is now an opt-in Advanced test, not the normal scan path. Frequency switching can discard incomplete/repeated-frame state and spend time on a configuration that has not read the tested chip. Device logs from the reported failure recorded one15second firmware session, then12.3seconds native134200, no accepted frames and no HAL errors. This establishes interruption of the proven path, not the physical cause of the failed read.
+
 ## Reported discrepancy
 
 The user reports a complete read at 125000 Hz and no read of the same cat at native 134200 Hz. This is not a controlled comparison: native 125000 parity, actual carrier frequency, pickup amplitude, reference-ID comparison, orientation and repeated detection rate remain unmeasured. The app must preserve the successful firmware path. Antenna detuning is plausible, not an established cause.
@@ -42,7 +44,7 @@ Coarse duty-ratio activity can occur on an empty desk. It is feedback, not a qua
 
 ## Selection and dwell
 
-`Scan Pet` always starts Auto Detect, independent of older manual settings. With no learned successes it starts firmware ASKOnly125kHz. The minimum dwell defaults to5seconds, including450ms stabilization. A recent accepted frame extends the current session until2seconds after that frame, capped at minimum+5seconds. Native accepted frames renew that short grace; raw activity does not. Firmware exposes only the first accepted-frame callback. A complete repeated-frame result wins immediately, without waiting for dwell expiry.
+Advanced Auto Detect starts with the learned preferred configuration (firmware125 when cold). Its minimum dwell defaults to5seconds, including450ms stabilization. Accepted frames extend the session until2seconds after the latest exported frame observation, capped at minimum+5seconds. Firmware exposes only the first-frame callback. A full repeated-frame result stops immediately. Scan Pet itself never uses this switching policy.
 
 When unproductive, Auto Detect stops capture/carrier or stops and joins the firmware worker, drops the field for50ms, clears decoder/repeat/pairing state, and starts native134200. Subsequent sessions alternate firmware125 and native134200. A learned native125 preference can supply the first session; alternation then still explores134200 and firmware125. No frame or repeated-data state is shared across configurations or overruns.
 

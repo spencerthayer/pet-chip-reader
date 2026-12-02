@@ -11,8 +11,8 @@
   "toolchain_version": "39",
   "source_date_epoch": 1767224159,
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "7adc57aebdd0c757f65bd89233b810869f78208dc1374d83f4c15fdc447acf3f",
-  "artifact_bytes": 56648,
+  "artifact_sha256": "545da70832002949bf81b31bbd2051948cdeef254f1d261a35b203f3df7683ce",
+  "artifact_bytes": 56588,
   "hardware_validation": "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md",
   "scanner_modes": [
     "Auto Detect",
@@ -21,7 +21,7 @@
     "Standard Native",
     "Native alternating"
   ],
-  "default_scanner_mode": "Auto Detect",
+  "default_scanner_mode": "Firmware Compatibility",
   "cold_start_configuration": "Firmware Compatibility, 125000 Hz",
   "native_requested_carriers_hz": [
     125000,

@@ -8,9 +8,9 @@ Illustrations of the128x64 layout, not device screenshots. The example ID is syn
 
 Home offers **Scan Pet**, **Saved Pets**, **History**, **Settings**, and **Help / storage status**. Use Up/Down and OK. Back returns; Back at home exits.
 
-Scan Pet always starts Auto Detect. The normal scanning view shows activity animation, elapsed seconds and “Hold close and still”, not changing frequencies or a proximity meter. Hold still for at least three seconds per position and move slowly between stops. Left/Back cancels; Right restarts. Continuous off limits the whole attempt to30seconds.
+Scan Pet starts uninterrupted firmware 125 kHz reading. Saved strategies and learned preferences do not redirect it. Animation and elapsed time show activity, not proximity. Hold still for at least three seconds per position; move slowly between stops. Left/Back cancels and Right restarts. Continuous off limits the whole attempt to 30 seconds.
 
-Cold Auto Detect begins firmware125, tries native134.2 if unproductive and alternates. Recent accepted frames get bounded extra dwell; raw noise cannot hold a carrier. Learned validated successes may change the first configuration. See [automatic policy](adaptive_scanning.md).
+Adaptive Auto Detect and native readers are opt-in Advanced tests. They can switch frequencies and restart decoder state; they are not the normal scan path after the reported 1.2 reading regression.
 
 Blue LED means scanning. Yellow means coarse activity or a decoder-accepted frame, neither a fully validated identity nor a proximity measurement. Noise may trigger yellow. Green, the C5/E5/G5 melody and250ms vibration occur only after an accepted repeated-frame result. Cancellation/error/switch/exit stops the app-owned blink. Sound/vibration/LED switches and system notification settings apply independently. Raw activity no longer beeps or vibrates.
 
@@ -34,11 +34,11 @@ Settings uses Left/Right to change values; OK cycles a setting or activates an a
 | Show full ID | On | Show full identifier on the result/details screens. |
 | Show decoded fields | On | Show allocation, flags and applicable temperature details. |
 | Show pet names | On | Show saved names where configured. |
-| Advanced / diagnostics | Auto Detect test strategy | Technical controls described below. |
+| Advanced / diagnostics | Firmware test strategy | Optional native/adaptive tests and technical controls. |
 
 When Diagnostics is enabled before scanning, terminal scan snapshots are saved automatically after hardware cleanup. `diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Existing exports use recoverable replacement and backups. After reopening the app, View scan diagnostics loads the saved validated read, or the latest attempt if none exists. Export with no scan in the current session leaves those files untouched instead of writing an empty session report.
 
-Advanced includes **Scan strategy** (Auto Detect, Firmware125, Native125, Native134.2, Native alternating), **Minimum dwell** (5/10/15seconds), **Diagnostics**, **Run selected strategy**, diagnostic view/export and confirmed **Reset learned preferences**. Setting a manual strategy affects Run selected strategy, not Scan Pet. Manual tests show the requested active carrier/backend; normal Auto does not.
+Advanced includes **Scan strategy** (Auto Detect, Firmware125, Native125, Native134.2, Native alternating), **Minimum dwell** (5/10/15seconds), **Diagnostics**, **Run selected strategy**, diagnostic view/export and confirmed **Reset learned preferences**. Setting a strategy affects Run selected strategy, not Scan Pet. Native manual tests show the requested carrier; normal Scan Pet hides radio details.
 
 Scanner configuration is a separate versioned file; the original profile/history format is unchanged. Learning is another checksummed file with at most16 accepted results, saved even when profile autosave is off. Reset deletes no pets or history. Corrupt preferences remain preserved/RAM-only until explicitly reset.
 

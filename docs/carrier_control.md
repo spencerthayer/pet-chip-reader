@@ -51,7 +51,7 @@ The app never runs both scanner backends together and never changes TIM1 under a
 
 There is no exported universal RFID mutex or fallible HAL reservation API. The native implementation uses the pinned HAL's peripheral/bus state and firmware application execution model; these checks are not a cross-firmware reservation protocol for arbitrary concurrent private hardware users. Busy peripherals must produce an explicit error, not reset another owner's hardware. The carrier HAL functions return `void`; failure paths in application preflight are testable, but hardware faults are not reported through a HAL error return. See implementation evidence for the exact acquisition boundary.
 
-Native hardware behavior remains experimental. Auto Detect begins with the firmware125 path unless prior validated reads prefer another configuration. Native125 is retained as the acquisition control for the [controlled hardware comparison](hardware_validation.md). Neither a higher requested frequency nor successful compilation demonstrates longer range.
+Native hardware behavior remains experimental. Normal Scan Pet keeps the firmware125 reader uninterrupted; learned preferences cannot redirect it. Auto Detect is an opt-in Advanced test. Native125 remains the acquisition control for the [hardware comparison](hardware_validation.md). No frequency request or successful build proves longer range.
 
 ## Bounded automatic switching
 

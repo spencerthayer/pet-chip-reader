@@ -223,7 +223,7 @@ static void load_scanner_settings(PetApp* app) {
     storage_file_free(file);
     if(!ok) {
         app->scanner_settings_locked = true;
-        snprintf(app->status, sizeof(app->status), "Invalid scanner.cfg preserved. Auto defaults; settings RAM only.");
+        snprintf(app->status, sizeof(app->status), "Invalid scanner.cfg preserved. Firmware defaults; settings RAM only.");
     }
 }
 
@@ -417,7 +417,8 @@ static bool scan_input(InputEvent* input, void* context) {
     return false;
 }
 static void start_scan(PetApp* app, bool manual) {
-    start_scan_mode(app, manual, PetScannerAutoDetect);
+    /* Keep the proven reader uninterrupted. Frequency-switching tests are opt-in. */
+    start_scan_mode(app, manual, PetScannerFirmware);
 }
 static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     stop_worker(app);
@@ -455,7 +456,7 @@ static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
         model->seconds = 0; model->frame = 0;
         model->native = config.mode != PetScannerFirmware;
         model->requested_hz = config.mode == PetScannerNativeFDXB ? 134200 : 125000;
-        model->technical = config.mode != PetScannerAutoDetect;
+        model->technical = mode != PetScannerFirmware && mode != PetScannerAutoDetect;
     }, true);
     view_dispatcher_switch_to_view(app->dispatcher, ViewScan);
 }
@@ -975,7 +976,7 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nSelect Scan Pet for Auto Detect. Hold still at least 3 seconds at each location. Move slowly between stops.\nAuto starts with the firmware 125kHz reader until validated successes teach another order. It tries native 134200Hz if no read. Manual controls are in Advanced. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the firmware 125kHz reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;

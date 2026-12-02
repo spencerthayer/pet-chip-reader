@@ -21,7 +21,7 @@
                result / profile / history / SD / notifications
 ```
 
-No decoder is copied. Native acquisition forwards firmware-compatible pulse durations and preserves repeated matching-frame validation. Auto Detect starts the retained firmware ASKOnly125 path when cold, then tries native134200. Success history can change the first configuration. Backends never run together; stop/join and fresh decoder state separate sessions. Advanced tests retain native125, native134 and native-only alternation.
+No decoder is copied. Scan Pet uses the firmware ASKOnly125 worker continuously, without frequency switching or learned-order selection. Native/adaptive modes remain explicit Advanced tests. Both backends preserve decoder/repeated-frame validation and never run concurrently.
 
 UI/SD operations stay on the dispatcher thread; acquisition and decoding run off the UI thread. Cancel, restart and exit stop and join before freeing callback context or reading final dictionary data. See [carrier control](carrier_control.md), [SDK capability report](sdk_exports.md) and [native worker evidence](native-worker-evidence.md) for ownership, buffering, timer calculations and limitations.
 
@@ -46,7 +46,7 @@ The app stores settings, profiles and history together in `/ext/apps_data/pet_ch
 | First/last seen | Device RTC timestamps; unknown values remain zero/explicitly unknown. |
 | Settings | Ten boolean options, saved with the database. |
 
-Scanner configuration stays separate in versioned `PSC1` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Old modes0..3 retain their meanings; new mode4 is Auto Detect, the default for a missing file. Corrupt settings stay preserved and RAM-only. Scan Pet always uses Auto Detect; the saved mode selects the Advanced manual test strategy. PET1 profile/history data is unchanged.
+Scanner configuration stays separate in versioned `PSC1` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Modes0..4 remain readable; a missing file defaults to firmware mode0. Corrupt settings stay preserved/RAM-only. The saved mode selects only the Advanced test strategy; Scan Pet always uses uninterrupted firmware125. PET1 profiles/history and PLR1 learning remain unchanged.
 
 ## Scanner settings and diagnostics
 

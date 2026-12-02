@@ -24,7 +24,7 @@ def run():
 
     callbacks = "\n".join(function(name) for name in (
         "setting_changed", "settings_enter", "show_settings", "show_advanced", "find_fdxb_protocol",
-        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result",
+        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result", "start_scan",
         "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
     tone = "\n".join(re.findall(r"static const Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
@@ -122,6 +122,10 @@ static VariableItem* variable_item_list_add(VariableItemList* list,const char* l
 }
 static void variable_item_list_set_enter_callback(VariableItemList* list,void (*enter)(void*,uint32_t),void* context) { list->enter=enter; list->context=context; }
 static void view_dispatcher_switch_to_view(void* dispatcher,int view) { (void)dispatcher; (void)view; }
+static unsigned requested_mode, starts; static bool requested_manual;
+static void start_scan_mode(PetApp* app,bool manual,int mode) {
+    (void)app; requested_mode=mode; requested_manual=manual; ++starts;
+}
 '''
     tests = r'''
 int main(void) {
@@ -136,6 +140,12 @@ int main(void) {
     PetDatabase* db=malloc(sizeof(*db)); assert(db); pet_database_init(db);
     VariableItemList list={0}; PetApp app={.settings=&list,.db=db};
     pet_scanner_settings_init(&app.scanner_settings);
+    for(unsigned mode=0;mode<=4;++mode) {
+        app.scanner_settings.mode=mode;
+        start_scan(&app,true); assert(requested_mode==PetScannerFirmware && requested_manual);
+        start_scan(&app,false); assert(requested_mode==PetScannerFirmware && !requested_manual);
+    }
+    assert(starts==10); /* Saved 1.2 strategies cannot override the normal/restored reader. */
     for(unsigned rebuild=0;rebuild<4;++rebuild) {
         list.selected=12; show_settings(&app); assert(list.selected==0);
         for(unsigned i=0;i<PET_SETTINGS_COUNT;++i) {

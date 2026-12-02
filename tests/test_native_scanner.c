@@ -36,7 +36,7 @@ enum {ScenarioQuiet, ScenarioFrames, ScenarioChanged, ScenarioOverflow, Scenario
       ScenarioReal, ScenarioBadCRC, ScenarioBadControl, ScenarioSignal, ScenarioFirstFrame,
       ScenarioFirmwareFeedback, ScenarioFrameRecovery, ScenarioHoldFrames,
       ScenarioHoldSignal, ScenarioHoldLost, ScenarioHoldFrameLost, ScenarioHoldMismatches,
-      ScenarioFirmwareSignal, ScenarioFirmwareFirstFrame, ScenarioSecondCarrierFrames};
+      ScenarioFirmwareSignal, ScenarioFirmwareFirstFrame, ScenarioSecondCarrierFrames, ScenarioFirmwareLateRead};
 static atomic_uint ticks;
 static atomic_int capture_starts, carrier_starts, firmware_reads, stage_seen, join_started;
 static atomic_bool tim1, tim2;
@@ -225,6 +225,14 @@ void furi_delay_ms(uint32_t ms) {
         LFRFIDWorkerReadCallback cb = firmware_cb;
         firmware_cb = NULL;
         cb(LFRFIDWorkerReadDone, 0, firmware_context);
+    }
+    if(firmware_cb && scenario == ScenarioFirmwareLateRead) {
+        uint32_t elapsed = atomic_load(&ticks) - hold_epoch;
+        if(elapsed >= 4900 && !generated++) firmware_cb(LFRFIDWorkerReadSenseCardStart, 0, firmware_context);
+        if(elapsed >= 12000) {
+            LFRFIDWorkerReadCallback cb = firmware_cb; firmware_cb = NULL;
+            cb(LFRFIDWorkerReadDone, 0, firmware_context);
+        }
     }
     if(firmware_cb && (scenario == ScenarioFirmwareSignal || scenario == ScenarioFirmwareFirstFrame) &&
        (uint32_t)(atomic_load(&ticks) - hold_epoch) >= 4900) {
@@ -718,6 +726,24 @@ static void test_auto_detect(void) {
     }
 }
 
+static void test_uninterrupted_firmware(void) {
+    for(unsigned wrap = 0; wrap < 2; ++wrap) {
+        reset(); scenario = ScenarioFirmwareLateRead;
+        if(wrap) { hold_epoch = UINT32_MAX - 7000u; atomic_store(&ticks, hold_epoch); }
+        ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+        PetScannerConfig cfg = config(PetScannerFirmware, 20000);
+        cfg.preferred_mode = PetScannerNativeFDXB; /* Learning must not redirect firmware mode. */
+        assert(pet_scanner_start(scanner, &cfg));
+        PetScannerStatus s = await_terminal(scanner);
+        assert(s.state == PetScannerDetected && s.time_to_first_ms >= 12000);
+        assert(s.active_mode == PetScannerFirmware && !s.frequency_switches && !carrier_starts);
+        assert(firmware_reads == 1 && s.configurations[PetScannerFirmware].attempts == 1);
+        assert(s.cleanup_complete && !tim1 && !tim2 && !firmware_active);
+        ProtocolId protocol; assert(pet_scanner_take_result(scanner, &protocol) && protocol == 0);
+        pet_scanner_free(scanner);
+    }
+}
+
 #ifdef PET_REAL_FDXB
 /* Only rendering/storage dependencies are stubbed. Encoder, decoder, CRC and
  * bit operations come unmodified from the pinned firmware source at test time. */
@@ -778,6 +804,7 @@ int main(void) {
     test_config_and_faults(); test_policy_and_results(); test_noise_change_overflow();
     test_signal_feedback(); test_firmware_feedback(); test_auto_detect();
     test_carrier_hold();
+    test_uninterrupted_firmware();
     for(int stage_id = StageEntry; stage_id <= StageReading; stage_id++) cancel_at(stage_id, PetScannerNativeFDXB, 0);
     for(int stage_id = StageFirmwareAlloc; stage_id <= StageFirmwareRead; stage_id++) cancel_at(stage_id, PetScannerFirmware, 0);
     cancel_at(StageDrop, PetScannerAutomatic, 1);

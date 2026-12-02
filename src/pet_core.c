@@ -113,7 +113,7 @@ static uint32_t get32(const uint8_t* in) {
 }
 
 void pet_scanner_settings_init(PetScannerSettings* settings) {
-    *settings = (PetScannerSettings){ .mode = 4, .dwell_seconds = 5, .diagnostics = false };
+    *settings = (PetScannerSettings){ .mode = 0, .dwell_seconds = 5, .diagnostics = false };
 }
 
 static bool scanner_settings_valid(const PetScannerSettings* settings) {

@@ -39,7 +39,7 @@ Fix the pickup loop, probe attenuation, scope input impedance, timebase, transpo
 3. C: FDX-B Native,134200Hz requested.
 4. D: Auto Detect, cold preferences followed by learned preferences. Retain successes and failures.
 
-Use Advanced > Scan strategy > Run selected strategy for A/B/C. Scan Pet starts D. Reset only learned preferences through its confirmed menu action before cold D trials; do not delete profiles. Enable Diagnostics before every trial. No E broad sweep is implemented without characterized safety and measured benefit.
+Use Advanced > Scan strategy > Run selected strategy for A/B/C/D. Scan Pet now uses continuous firmware125 (A), not adaptive D. Reset only learned preferences through confirmation before cold D trials; do not delete profiles. Enable Diagnostics before each trial. No E broad sweep is implemented without characterized safety and measured benefit.
 
 First measure carrier with no transponder in each mode. Expected calculated values at a 64 MHz timer clock are 125000 and approximately 134453.78 Hz, not exactly the requested 134200 Hz. Record measured frequency, min/max over a scan, waveform and relative pickup amplitude with the loop unchanged. A calculation is not a measurement. Compare amplitude only within that fixed setup; it is not antenna current or absolute radiated field strength.
 

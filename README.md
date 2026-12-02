@@ -43,7 +43,7 @@ Open **Momentum > Interface > Mainmenu > Add Item > External App**, select **Too
 ## Scan a pet
 
 1. Set the Flipper's local date and time before saving scans.
-2. Select **Scan Pet**. Auto Detect starts immediately, without asking for a frequency.
+2. Select **Scan Pet**. The firmware 125 kHz reader stays running until detection or cancellation, without switching frequencies.
 3. Keep the back of the Flipper close to the chip location. Hold still for at least three seconds, then move slowly to the next position.
 4. When a validated ID appears, press **OK** for Details/Actions or **Right** to scan again. **Back** returns.
 
@@ -88,13 +88,13 @@ Enter the complete 15-digit ID from **Details**, **Lookup** or a saved record. K
 
 The app's Lookup screen shows this same URL for manual entry. It does not make a network request. A chip ID contains no owner contact details, and a lookup result does not establish ownership.
 
-## How Auto Detect chooses a reader
+## Continuous reading and advanced tests
 
-With no learned preferences, Scan Pet starts with the firmware's 125 kHz reader, the path that has read the tested pet chip. It tries the native 134.2 kHz configuration when the current attempt is unproductive, then alternates.
+Version 1.3 restores uninterrupted firmware 125 kHz reading for **Scan Pet**, restart and automatic resume. Version 1.2 forced frequency switching into this workflow; it was reported unable to repeat the cat's earlier successful reads. The stored strategy and learned preferences no longer redirect a normal scan. Profiles, history and notification settings are retained.
 
-The default minimum dwell is five seconds. Decoder-accepted frames get bounded extra time to finish validation; raw pulse noise cannot keep the reader on one frequency indefinitely. A fully validated ID stops the scan immediately. The last 16 accepted reads inform the starting order without excluding the other carrier.
+Native and adaptive modes remain opt-in under **Settings > Advanced / diagnostics > Run selected strategy**. Advanced Auto Detect starts with a learned configuration (firmware 125 kHz when cold), then alternates if unproductive. Its default minimum dwell is five seconds with bounded extra time for accepted frames. This experimental policy can interrupt a weak read, so it is not the normal scan path.
 
-Manual controls are under **Settings > Advanced / diagnostics**. Choosing a strategy there affects **Run selected strategy**; Scan Pet always uses Auto Detect.
+Choosing a strategy in Advanced affects only **Run selected strategy**.
 
 | Advanced strategy | Reader / requested carrier |
 | --- | --- |

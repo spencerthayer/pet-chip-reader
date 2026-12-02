@@ -94,11 +94,11 @@ static void test_storage(const char* directory) {
 static void test_scanner_settings(void) {
     PetScannerSettings settings, decoded;
     pet_scanner_settings_init(&settings);
-    assert(settings.mode == 4 && settings.dwell_seconds == 5 && !settings.diagnostics);
+    assert(settings.mode == 0 && settings.dwell_seconds == 5 && !settings.diagnostics);
     uint8_t bytes[PET_SCANNER_STORE_SIZE], bad[PET_SCANNER_STORE_SIZE];
     assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
     assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
-    assert(decoded.mode == 4 && decoded.dwell_seconds == 5 && !decoded.diagnostics);
+    assert(decoded.mode == 0 && decoded.dwell_seconds == 5 && !decoded.diagnostics);
     assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes) - 1));
     const uint8_t dwells[] = {5, 10, 15};
     for(unsigned mode = 0; mode <= 4; ++mode) {
