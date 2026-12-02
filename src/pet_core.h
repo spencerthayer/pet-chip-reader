@@ -19,7 +19,7 @@ typedef enum {
 /* Separate scanner.cfg format. PET1 database settings and exports stay unchanged. */
 #define PET_SCANNER_STORE_SIZE 16
 typedef struct {
-    uint8_t mode; /* Firmware=0, native 134200=1, native 125000=2, automatic=3. */
+    uint8_t mode; /* Firmware=0, native 134200=1, native 125000=2, automatic=3, auto detect=4. */
     uint8_t dwell_seconds;
     bool diagnostics;
 } PetScannerSettings;
@@ -28,6 +28,36 @@ size_t pet_scanner_settings_encode(
     const PetScannerSettings* settings, uint8_t* output, size_t capacity);
 bool pet_scanner_settings_decode(
     PetScannerSettings* output, const uint8_t* input, size_t size);
+
+/* Separate learning file. Never stored in PET1 or PSC1. Records are oldest first. */
+#define PET_LEARNING_MAX 16
+#define PET_LEARNING_FIRMWARE_SIZE 32
+#define PET_LEARNING_STORE_MAX (16 + PET_LEARNING_MAX * (PET_RAW_SIZE + 13 + PET_LEARNING_FIRMWARE_SIZE))
+typedef struct {
+    uint8_t raw[PET_RAW_SIZE];
+    uint8_t mode;
+    uint32_t requested_hz;
+    uint32_t time_to_detection_ms;
+    uint32_t timestamp;
+    char firmware[PET_LEARNING_FIRMWARE_SIZE];
+} PetLearningRecord;
+typedef struct {
+    uint8_t count;
+    PetLearningRecord records[PET_LEARNING_MAX];
+} PetLearning;
+void pet_learning_init(PetLearning* learning);
+/* Only call after strict decoder validation. Raw11 contains payload, not the frame CRC.
+ * Modes 0/1/2 require 125000/134200/125000 Hz; firmware is 1..31 characters.
+ * Invalid metadata returns false without changing the learning window. */
+bool pet_learning_record(
+    PetLearning* learning, const uint8_t raw[PET_RAW_SIZE], uint8_t mode,
+    uint32_t requested_hz, uint32_t time_to_detection_ms, uint32_t timestamp,
+    const char* firmware);
+/* Most successes in the last 16; ties favor lower mode, starting with firmware125. */
+uint8_t pet_learning_preferred(const PetLearning* learning);
+size_t pet_learning_encode(const PetLearning* learning, uint8_t* output, size_t capacity);
+/* Failed decoding leaves output unchanged. Missing/corrupt files fall back to init. */
+bool pet_learning_decode(PetLearning* output, const uint8_t* input, size_t size);
 
 typedef struct {
     uint8_t raw[PET_RAW_SIZE];

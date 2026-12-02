@@ -21,7 +21,7 @@
                result / profile / history / SD / notifications
 ```
 
-No decoder is copied. Native acquisition forwards firmware-compatible pulse durations to the exported dictionary and preserves repeated matching-frame validation. The firmware backend continues using `LFRFIDWorkerReadTypeASKOnly`. The app serializes starts/stops; the two workers never run together. Automatic mode starts native 134200 Hz and alternates with 125000 Hz after a configurable dwell. Capture and carrier are stopped before each change, with partial decode state discarded.
+No decoder is copied. Native acquisition forwards firmware-compatible pulse durations and preserves repeated matching-frame validation. Auto Detect starts the retained firmware ASKOnly125 path when cold, then tries native134200. Success history can change the first configuration. Backends never run together; stop/join and fresh decoder state separate sessions. Advanced tests retain native125, native134 and native-only alternation.
 
 UI/SD operations stay on the dispatcher thread; acquisition and decoding run off the UI thread. Cancel, restart and exit stop and join before freeing callback context or reading final dictionary data. See [carrier control](carrier_control.md), [SDK capability report](sdk_exports.md) and [native worker evidence](native-worker-evidence.md) for ownership, buffering, timer calculations and limitations.
 
@@ -46,15 +46,17 @@ The app stores settings, profiles and history together in `/ext/apps_data/pet_ch
 | First/last seen | Device RTC timestamps; unknown values remain zero/explicitly unknown. |
 | Settings | Ten boolean options, saved with the database. |
 
-Scanner configuration is stored separately as `scanner.cfg`, with `scanner.tmp`/`scanner.bak` recoverable replacement. Its fixed, versioned `PSC1` format does not change the existing `PET1` database or ten boolean settings. Missing configuration selects Firmware Compatibility, five-second automatic dwell and diagnostics off. Corrupt scanner configuration is preserved; scanner settings remain RAM-only until the corrupt file is backed up and recovered manually. Old profile/history files retain their existing codec.
+Scanner configuration stays separate in versioned `PSC1` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Old modes0..3 retain their meanings; new mode4 is Auto Detect, the default for a missing file. Corrupt settings stay preserved and RAM-only. Scan Pet always uses Auto Detect; the saved mode selects the Advanced manual test strategy. PET1 profile/history data is unchanged.
 
 ## Scanner settings and diagnostics
 
-Settings exposes Firmware/Native backend, native 134200/125000 Hz carrier, automatic switching and 5/10/15-second dwell. Firmware Compatibility stays the default pending hardware validation. Selecting Native or Automatic is explicit; initialization failures never silently change frequency/backend.
+Settings keeps normal notification/storage/display switches; Advanced contains strategy, dwell, diagnostic view/export and a confirmed learning reset. Unsupported native initialization reports an error rather than silently claiming134.2kHz with a different backend.
 
 Diagnostics are opt-in and default off. Enabling them exposes detailed timer/counter data; cheap thread-safe counters remain available internally without ISR logging. View/export separates build SDK identity from runtime firmware identity and reports requested/calculated frequency, scan duration, available acquisition/decoder/validation counters, switches and lifecycle/error state. Physical frequency, amplitude, range and RSSI are unavailable. Firmware-worker private acquisition counters are unavailable rather than inferred from native counters. Export writes local `diagnostics.txt` through `diagnostics.tmp`/`diagnostics.bak`; it makes no network request.
 
 Opt-in diagnostics persist once per attempt after the worker is joined and reports terminal cleanup. Successful detections also get a separate `diagnostics-last-read.txt` / `diagnostics-last-read.bak`; cancelled attempts update only `diagnostics.txt`. Snapshot rendering uses a separate string so an existing text view never loses its backing memory. A failed write remains retryable by manual export; it does not mark the snapshot saved. Empty sessions cannot overwrite saved diagnostics. Saved diagnostic viewing accepts only nonempty files up to 8192 bytes and prefers the latest validated-read snapshot after restart.
+
+Learning uses a separate checksummed `PLR1` file, `learning.bin`, maximum912 bytes. Sixteen oldest-first success records retain decoded raw11, backend0/1/2, requested carrier, whole-attempt time to detection, RTC timestamp (0 unknown), firmware version/commit. Majority count chooses starting order, with firmware125 winning ties; alternating sessions still explore the other carrier. Per-chip success records cannot identify a chip before reading it. One synced recoverable write per accepted result; no pulse/frame writes. Corrupt learning is preserved and locks writes until explicit confirmed reset; missing SD uses RAM, missing primary can recover `.bak`. This never changes/deletes profiles or migrates PET1. See [adaptive policy](adaptive_scanning.md).
 
 Auto-save defaults on. With auto-save off, a detection is not recorded until Save / open pet profile. First/last seen describe saved observations, not the chip's creation date. Incorrect device time produces incorrect dates; set the Flipper clock before scanning.
 

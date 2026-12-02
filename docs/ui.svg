@@ -5,12 +5,12 @@
 <g fill="#111" font-family="monospace" font-size="13"><text x="20" y="22">Scan</text><text x="300" y="22">Result (synthetic ID)</text><text x="580" y="22">Actions</text></g>
 <g transform="translate(20 38) scale(2)" fill="#111" stroke="#111">
 <rect width="128" height="64" rx="2" fill="#e6e7c6"/>
-<g stroke="none" font-family="monospace" text-anchor="middle"><text x="64" y="10" font-size="8" font-weight="bold">Scanning FDX-B</text><text x="64" y="20" font-size="6">12s  continuous</text><text x="64" y="50" font-size="5.5">Hold still 3s. Very close range.</text><text x="19" y="61" font-size="6">Cancel</text><text x="107" y="61" font-size="6">Restart</text></g>
+<g stroke="none" font-family="monospace" text-anchor="middle"><text x="64" y="10" font-size="8" font-weight="bold">Pet Chip</text><text x="64" y="20" font-size="6">Searching... 12s</text><text x="64" y="50" font-size="6">Hold close and still</text><text x="19" y="61" font-size="6">Cancel</text><text x="107" y="61" font-size="6">Restart</text></g>
 <rect x="47" y="24" width="34" height="16" rx="7" fill="none"/><path d="M55 25v14m18-14v14M40 27v10m-4-11v12m-4-13v14m56-12v10m4-11v12m4-13v14" fill="none"/>
 </g>
 <g transform="translate(300 38) scale(2)" fill="#111" stroke="#111">
 <rect width="128" height="64" rx="2" fill="#e6e7c6"/>
-<g stroke="none" font-family="monospace" text-anchor="middle"><text x="64" y="11" font-size="8" font-weight="bold">FDX-B detected</text><text x="64" y="27" font-size="7">985000000000123</text><text x="64" y="39" font-size="6">Manufacturer code 985</text><text x="64" y="49" font-size="5.5">Saved to SD. Right: actions</text><text x="21" y="61" font-size="6">Restart</text><text x="107" y="61" font-size="6">Actions</text></g>
+<g stroke="none" font-family="monospace" text-anchor="middle"><text x="64" y="11" font-size="8" font-weight="bold">FDX-B detected</text><text x="64" y="27" font-size="7">985000000000123</text><text x="64" y="39" font-size="6">Manufacturer code 985</text><text x="64" y="49" font-size="6">Saved Pet</text><text x="64" y="61" font-size="6">Details</text><text x="109" y="61" font-size="6">Scan</text></g>
 </g>
 <g transform="translate(580 38) scale(2)" fill="#111" stroke="#111">
 <rect width="128" height="64" rx="2" fill="#e6e7c6"/>

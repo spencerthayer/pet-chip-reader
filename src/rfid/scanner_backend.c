@@ -13,9 +13,8 @@
 #define PET_STABILIZE_MS 450u
 #define PET_DROP_MS 50u
 #define PET_SIGNAL_PAIRS 64u
-#define PET_SIGNAL_GRACE_MS 1500u
-#define PET_SIGNAL_HOLD_MS 3000u
 #define PET_FRAME_HOLD_MS 2000u
+#define PET_DWELL_EXTENSION_MS 5000u
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Capture needs lock-free word atomics");
 
@@ -52,9 +51,9 @@ struct PetScanner {
     uint64_t signal_pulse;
     uint64_t signal_period;
     uint32_t signal_pairs;
-    bool hold_signal_seen;
-    uint32_t signal_first_ms;
-    uint32_t signal_last_ms;
+    uint32_t session_started_ms;
+    uint32_t session_acquisitions;
+    bool session_active;
     uint32_t frame_last_ms;
     uint8_t last_data[PET_FDXB_BYTES];
 };
@@ -101,6 +100,54 @@ static void set_carrier_status(PetScanner* scanner, uint32_t hz) {
     unlock(scanner);
 }
 
+static bool alternating(const PetScanner* scanner) {
+    return scanner->config.mode == PetScannerAutomatic ||
+           scanner->config.mode == PetScannerAutoDetect;
+}
+
+static PetScannerMode first_mode(const PetScannerConfig* config) {
+    if(config->mode == PetScannerAutoDetect) return config->preferred_mode;
+    if(config->mode == PetScannerAutomatic) return PetScannerNativeStandard;
+    return config->mode;
+}
+
+static void session_begin(PetScanner* scanner, PetScannerMode mode) {
+    set_carrier_status(scanner, mode == PetScannerNativeFDXB ? 134200u : 125000u);
+    lock(scanner);
+    scanner->status.active_mode = mode;
+    scanner->status.configurations[mode].attempts++;
+    scanner->session_started_ms = now_ms();
+    scanner->session_acquisitions = atomic_load(&scanner->acquisition_events);
+    scanner->session_active = true;
+    unlock(scanner);
+}
+
+static void session_end(PetScanner* scanner) {
+    lock(scanner);
+    PetScannerConfigurationStats* stats =
+        &scanner->status.configurations[scanner->status.active_mode];
+    stats->duration_ms += now_ms() - scanner->session_started_ms;
+    stats->acquisition_events +=
+        atomic_load(&scanner->acquisition_events) - scanner->session_acquisitions;
+    scanner->session_active = false;
+    unlock(scanner);
+}
+
+static bool dwell_expired(PetScanner* scanner, uint32_t start) {
+    if(!alternating(scanner)) return false;
+    uint32_t now = now_ms();
+    uint32_t elapsed = now - start;
+    if(elapsed < scanner->config.dwell_ms) return false;
+    /* Raw pulse activity cannot postpone switching. Even valid mismatching
+     * frames cannot keep one configuration past this fixed extension. */
+    if(elapsed - scanner->config.dwell_ms >= PET_DWELL_EXTENSION_MS) return true;
+    lock(scanner);
+    bool hold = scanner->status.frame_sensed &&
+                (uint32_t)(now - scanner->frame_last_ms) < PET_FRAME_HOLD_MS;
+    unlock(scanner);
+    return !hold;
+}
+
 static bool interrupted(PetScanner* scanner) {
     if(atomic_load_explicit(&scanner->stop, memory_order_acquire)) {
         set_state(scanner, PetScannerStopped);
@@ -127,7 +174,7 @@ static void reset_feedback(PetScanner* scanner) {
     scanner->signal_pulse = 0;
     scanner->signal_period = 0;
     scanner->signal_pairs = 0;
-    scanner->hold_signal_seen = false;
+    scanner->frame_last_ms = 0;
     lock(scanner);
     scanner->status.signal_sensed = false;
     scanner->status.frame_sensed = false;
@@ -242,12 +289,6 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
     scanner->signal_period += pair->period;
     if(++scanner->signal_pairs == PET_SIGNAL_PAIRS) {
         float ratio = (float)scanner->signal_pulse / (float)scanner->signal_period;
-        if(ratio > 0.2f && ratio < 0.8f) {
-            uint32_t now = now_ms();
-            if(!scanner->hold_signal_seen) scanner->signal_first_ms = now;
-            scanner->hold_signal_seen = true;
-            scanner->signal_last_ms = now;
-        }
         lock(scanner);
         scanner->status.signal_sensed = ratio > 0.2f && ratio < 0.8f;
         unlock(scanner);
@@ -266,11 +307,15 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
     protocol_dict_get_data(scanner->dict, 0, data, sizeof(data));
     lock(scanner);
     scanner->status.decoder_events++;
+    scanner->status.configurations[scanner->status.active_mode].decoder_events++;
     scanner->status.frame_sensed = true;
     scanner->frame_last_ms = now_ms();
     unlock(scanner);
     if(scanner->last_valid && memcmp(scanner->last_data, data, sizeof(data)) == 0) {
         scanner->matches++;
+        lock(scanner);
+        scanner->status.configurations[scanner->status.active_mode].decoded_matches++;
+        unlock(scanner);
         if(scanner->matches >= protocol_dict_get_validate_count(scanner->dict, 0)) return true;
     } else {
         scanner->last_valid = true;
@@ -281,8 +326,8 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
     return false;
 }
 
-static bool native_run(PetScanner* scanner) {
-    uint32_t hz = scanner->config.mode == PetScannerNativeStandard ? 125000u : 134200u;
+static bool native_run(PetScanner* scanner, PetScannerMode mode) {
+    uint32_t hz = mode == PetScannerNativeFDXB ? 134200u : 125000u;
     uint32_t dwell_start = now_ms();
     uint32_t seen_overruns = atomic_load(&scanner->overruns);
     if(!native_start(scanner, hz)) return false;
@@ -302,29 +347,18 @@ static bool native_run(PetScanner* scanner) {
                 return true;
             }
         }
-        uint32_t now = now_ms();
-        bool signal_hold = scanner->hold_signal_seen &&
-                           (uint32_t)(now - scanner->signal_first_ms) < PET_SIGNAL_HOLD_MS &&
-                           (uint32_t)(now - scanner->signal_last_ms) < PET_SIGNAL_GRACE_MS;
-        bool frame_hold = scanner->last_valid &&
-                          (uint32_t)(now - scanner->frame_last_ms) < PET_FRAME_HOLD_MS;
-        bool switch_due = scanner->config.mode == PetScannerAutomatic &&
-                          (uint32_t)(now - dwell_start) >= scanner->config.dwell_ms &&
-                          !signal_hold && !frame_hold;
-        if(overruns != seen_overruns || switch_due) {
+        bool switch_due = dwell_expired(scanner, dwell_start);
+        if(switch_due) return false;
+        if(overruns != seen_overruns) {
             set_state(scanner, PetScannerSwitching);
             native_stop(scanner);
-            /* An overrun still requires a clean restart, never validation across lost data. */
-            if(switch_due) {
-                hz = hz == 134200u ? 125000u : 134200u;
-                lock(scanner);
-                scanner->status.frequency_switches++;
-                unlock(scanner);
-            }
+            /* Lost capture data must never contribute to repeated validation. */
             seen_overruns = atomic_load(&scanner->overruns);
             if(!delay(scanner, PET_DROP_MS)) return false;
+            lock(scanner);
+            scanner->status.configurations[mode].attempts++;
+            unlock(scanner);
             if(!native_start(scanner, hz)) return false;
-            if(switch_due) dwell_start = now_ms() - PET_STABILIZE_MS;
             continue;
         }
         if(!had_pair) furi_delay_ms(2);
@@ -345,6 +379,10 @@ static void firmware_callback(LFRFIDWorkerReadResult result, ProtocolId protocol
     case LFRFIDWorkerReadSenseCardEnd:
         lock(scanner);
         scanner->status.frame_sensed = result == LFRFIDWorkerReadSenseCardStart;
+        if(result == LFRFIDWorkerReadSenseCardStart && protocol == 0) {
+            scanner->frame_last_ms = now_ms();
+            scanner->status.configurations[PetScannerFirmware].decoder_events++;
+        }
         unlock(scanner);
         break;
     case LFRFIDWorkerReadDone:
@@ -372,7 +410,9 @@ static bool firmware_run(PetScanner* scanner) {
         return false;
     }
     bool detected = false;
+    uint32_t dwell_start = now_ms();
     if(!interrupted(scanner)) {
+        atomic_store_explicit(&scanner->firmware_result, PROTOCOL_NO, memory_order_release);
         lfrfid_worker_start_thread(worker);
         if(!interrupted(scanner)) {
             lfrfid_worker_read_start(worker, LFRFIDWorkerReadTypeASKOnly, firmware_callback, scanner);
@@ -382,11 +422,16 @@ static bool firmware_run(PetScanner* scanner) {
                     detected = true;
                     break;
                 }
+                if(dwell_expired(scanner, dwell_start)) break;
                 furi_delay_ms(5);
             }
         }
         lfrfid_worker_stop(worker);
         lfrfid_worker_stop_thread(worker);
+        if(!interrupted(scanner) &&
+           atomic_load_explicit(&scanner->firmware_result, memory_order_acquire) == 0) {
+            detected = true;
+        }
     }
     lfrfid_worker_free(worker);
     return detected;
@@ -395,8 +440,28 @@ static bool firmware_run(PetScanner* scanner) {
 static int32_t scanner_thread(void* context) {
     PetScanner* scanner = context;
     furi_hal_power_insomnia_enter();
-    bool detected = scanner->config.mode == PetScannerFirmware ? firmware_run(scanner) :
-                                                               native_run(scanner);
+    PetScannerMode mode = first_mode(&scanner->config);
+    bool detected = false;
+    while(!interrupted(scanner)) {
+        session_begin(scanner, mode);
+        detected = mode == PetScannerFirmware ? firmware_run(scanner) : native_run(scanner, mode);
+        /* Firmware stop_thread has joined before firmware_run returns. Native
+         * capture and carrier must also be off before selecting another mode. */
+        native_stop(scanner);
+        session_end(scanner);
+        lock(scanner);
+        bool error = scanner->status.state == PetScannerError;
+        unlock(scanner);
+        if(detected || error || interrupted(scanner) || !alternating(scanner)) break;
+        set_state(scanner, PetScannerSwitching);
+        lock(scanner);
+        scanner->status.frequency_switches++;
+        unlock(scanner);
+        mode = scanner->config.mode == PetScannerAutomatic ?
+                   (mode == PetScannerNativeFDXB ? PetScannerNativeStandard : PetScannerNativeFDXB) :
+                   (mode == PetScannerNativeFDXB ? PetScannerFirmware : PetScannerNativeFDXB);
+        if(!delay(scanner, PET_DROP_MS)) break;
+    }
     native_stop(scanner);
     furi_hal_power_insomnia_exit();
     uint32_t duration = now_ms() - scanner->started_ms;
@@ -447,8 +512,11 @@ bool pet_scanner_start(PetScanner* scanner, const PetScannerConfig* config) {
     scanner->status.state = PetScannerStarting;
     scanner->status.cleanup_complete = true;
     unlock(scanner);
-    if((unsigned)config->mode > (unsigned)PetScannerAutomatic ||
-       (config->mode == PetScannerAutomatic && config->dwell_ms == 0)) {
+    if((unsigned)config->mode > (unsigned)PetScannerAutoDetect ||
+       ((config->mode == PetScannerAutomatic || config->mode == PetScannerAutoDetect) &&
+        (config->dwell_ms == 0 || config->dwell_ms > UINT32_MAX - PET_DWELL_EXTENSION_MS)) ||
+       (config->mode == PetScannerAutoDetect &&
+        (unsigned)config->preferred_mode > (unsigned)PetScannerNativeStandard)) {
         fail(scanner, "Invalid scanner configuration.");
         return false;
     }
@@ -475,9 +543,11 @@ bool pet_scanner_start(PetScanner* scanner, const PetScannerConfig* config) {
     atomic_store(&scanner->firmware_result, PROTOCOL_NO);
     atomic_store(&scanner->acquisition_events, 0);
     atomic_store(&scanner->overruns, 0);
-    set_carrier_status(scanner, config->mode == PetScannerNativeFDXB ||
-                                        config->mode == PetScannerAutomatic ?
-                                    134200u : 125000u);
+    scanner->session_active = false;
+    lock(scanner);
+    scanner->status.active_mode = first_mode(config);
+    unlock(scanner);
+    set_carrier_status(scanner, first_mode(config) == PetScannerNativeFDXB ? 134200u : 125000u);
     scanner->thread = furi_thread_alloc_ex("PetScanner", 2048, scanner_thread, scanner);
     if(!scanner->thread) {
         atomic_store(&scanner_claimed, false);
@@ -526,6 +596,12 @@ void pet_scanner_get_status(PetScanner* scanner, PetScannerStatus* status) {
     if(!scanner || !status) return;
     lock(scanner);
     *status = scanner->status;
+    if(scanner->session_active) {
+        PetScannerConfigurationStats* stats = &status->configurations[status->active_mode];
+        stats->duration_ms += now_ms() - scanner->session_started_ms;
+        stats->acquisition_events +=
+            atomic_load(&scanner->acquisition_events) - scanner->session_acquisitions;
+    }
     unlock(scanner);
     status->acquisition_events = atomic_load_explicit(&scanner->acquisition_events, memory_order_relaxed);
     status->overruns = atomic_load_explicit(&scanner->overruns, memory_order_relaxed);

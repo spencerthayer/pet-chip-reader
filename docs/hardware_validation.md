@@ -1,6 +1,6 @@
 # Hardware validation
 
-**RF carrier generation and physical transponder detection remain unverified.** On a connected Flipper running Momentum API 87.1, USB framebuffer inspection confirmed Sound changing Off/On with Left and OK, and scanner dwell changing 5/10 seconds while retaining selection. The updated FAP was installed with checksum readback. These UI checks do not validate carrier frequency, range, notification audio, SD fault handling or chip detection. The RF comparison and broader acceptance checks below remain pending.
+**The user reports a successful125kHz read and failed native134.2kHz read. The controlled carrier/detection comparison remains outstanding.** USB UI inspection and checksum readback have verified prior installation, settings and no-tag cancellation; these do not establish measured carrier frequency, relative field amplitude or comparative detection reliability. The current adaptive revision requires the A/B/C/D comparison below.
 
 ## Connected-device no-tag smoke test
 
@@ -13,7 +13,18 @@ On Momentum development `d3f89dfe`, API 87.1, the initial scan was blocked becau
 | Native 134200 Hz request, after manual restart | 6721 ms | 36222 | 0 | 0 |
 | Automatic, five-second dwell | 12637 ms | 21309 | 0 | 2 |
 
-All four runs reported no initialization/acquisition error and complete cleanup after cancellation. A further native start/cancel/exit returned the device loader to no application running. **No transponder was present**: decoder events and validated detections remained zero. Capture events may be noise and do not prove tag reception, antenna field amplitude or actual carrier frequency. Requested 134200 Hz calculated to 134453.782 Hz; no oscilloscope measurement was performed. This smoke test does not qualify native mode as a validated pet-chip reader or justify changing the firmware compatibility default.
+These prior no-tag runs reported no initialization/acquisition error and complete cleanup. A native start/cancel/exit returned the loader to idle. Decoder events and validated detections were zero; capture events may be noise. Requested134200 calculated to134453.782Hz, not a measured frequency. These were earlier native-only automatic tests, not adaptive Auto Detect validation.
+
+### Adaptive revision connected-device checks
+
+The adaptive FAP was installed with SHA256 readback on Momentum development `d3f89dfe`, API87.1 (not the exact pinned release). USB framebuffers confirmed Scan Pet, the nontechnical searching screen, Advanced mode/dwell controls, cancellation and immediate restart. Entering the shorter Advanced list initially exposed a stale SDK viewport; explicit selection reset corrected it, with a regression assertion.
+
+| Attempt without controlled transponder placement | Duration | Captures | Accepted frames | Switches | Cleanup |
+| --- | --- | --- | --- | --- | --- |
+| Auto Detect,5second minimum |18178ms |40076 native events |0 |3 |Complete |
+| Manual native125 control |21855ms |85938 |0 |0 |Complete |
+
+Auto diagnostics recorded two firmware125 and two native134200 sessions, interleaved without overlap, no overruns and no initialization/acquisition errors. Native125 also reported zero overruns/errors. After restart/cancel/exit the loader reported no app running. The original saved manual mode,15second dwell and diagnostics setting were restored. Capture activity is not chip evidence. These checks do not establish successful native125 parity, physical frequency, sound amplitude, improved range or resolution of the cat's discrepancy.
 
 ## Equipment and safe setup
 
@@ -21,19 +32,22 @@ Use a Flipper Zero f7 running the exact pinned unmodified Momentum firmware, a k
 
 Fix the pickup loop, probe attenuation, scope input impedance, timebase, transponder jig and Flipper position. Measure inductively without probing antenna terminals or loading the resonant circuit. Keep metals and interfering readers away. Record environmental conditions, battery level and scope calibration. Do not increase drive, duty cycle, supply voltage or antenna current.
 
-## Controlled three-configuration comparison
+## Controlled configurations
 
-1. Firmware Compatibility: firmware worker, requested 125000 Hz.
-2. Standard Native: application-owned acquisition, requested 125000 Hz.
-3. FDX-B Native: application-owned acquisition, requested 134200 Hz.
+1. A: Firmware Compatibility,125000Hz.
+2. B: Standard Native,125000Hz. Establish parity with A before interpreting frequency effects.
+3. C: FDX-B Native,134200Hz requested.
+4. D: Auto Detect, cold preferences followed by learned preferences. Retain successes and failures.
+
+Use Advanced > Scan strategy > Run selected strategy for A/B/C. Scan Pet starts D. Reset only learned preferences through its confirmed menu action before cold D trials; do not delete profiles. Enable Diagnostics before every trial. No E broad sweep is implemented without characterized safety and measured benefit.
 
 First measure carrier with no transponder in each mode. Expected calculated values at a 64 MHz timer clock are 125000 and approximately 134453.78 Hz, not exactly the requested 134200 Hz. Record measured frequency, min/max over a scan, waveform and relative pickup amplitude with the loop unchanged. A calculation is not a measurement. Compare amplitude only within that fixed setup; it is not antenna current or absolute radiated field strength.
 
 Then compare configurations 1 and 2 before evaluating configuration 3. This controls for acquisition regressions independently of carrier changes. Use the same transponder IDs, positions, orientations, distances and scan durations. At each fixed configuration/position run at least 20 ten-second attempts; retain failures, successful/total count and time to first validated detection. Report median and range of successful times separately from failures. Reposition by a fixed jig increment to find the maximum distance with at least 19/20 reads, and repeat for three orthogonal orientations. Record the criterion, not only the longest isolated read.
 
-Repeat start/cancel/restart and app exit/relaunch at least 50 times in each mode, including cancellation during stabilization, frequency switching and active capture. Verify the ordinary firmware RFID app reads its reference tag after each group. Test Automatic with no chip for several full 134.2/125 kHz cycles; correlate diagnostic switches with the scope and ensure the requested frequency label matches the active session. Test total timeout and manual cancellation independently of dwell expiry.
+Repeat start/cancel/restart and app exit/relaunch at least50times per mode, including stabilization, switching and capture. Check ordinary firmware RFID operation after each group. With no chip, Auto Detect should alternate firmware125/native134.2 without a false result. Partial accepted-frame progress can extend the configured dwell by at most5seconds; raw activity cannot. Use diagnostic session counts and the pickup scope to check transitions. Test timeout and manual cancellation separately.
 
-For initialization failure checks, use controlled test builds/mocks rather than deliberately conflicting live peripheral owners. A busy peripheral must cause an explicit error and must not reset another application's hardware. No native mode becomes the default until measured carrier and repeatable detection/lifecycle tests pass. Flipper's antenna is tuned near 125 kHz; 134.2 kHz can reduce efficiency. Report the net measured result, including regressions; do not infer improved range from frequency alone.
+Busy-peripheral checks belong in mocks rather than intentional live ownership conflicts. Errors must not reset another owner's hardware. Antenna efficiency at134.2 may be lower; measure, do not infer. Record actual carrier and repeatable read/lifecycle results before advertising native RF validation.
 
 ## Acceptance record
 
@@ -59,3 +73,20 @@ Record firmware version/commit, app SHA256, chip model, reference ID, orientatio
 For range characterization, test reference chips outside an animal first. Keep the antenna still for at least three seconds at each position. Document failures as well as reads. Do not infer absence of a chip from a failed scan or infer signal strength from animation.
 
 Follow the [installation guide](install.md) before testing. Use a veterinary scanner if an animal requires reliable identification. Temperature, if displayed, is not a diagnosis or a substitute for a clinical thermometer.
+
+## Reproducible benchmark collection
+
+The app exports terminal diagnostics only after hardware cleanup. For each attempt, copy `apps_data/pet_chip_reader/diagnostics.txt` to a uniquely named local file before the next scan. It contains per-configuration duration, session counts and exported decoder evidence. Preserve that original alongside firmware/app checksum and scope recordings. Successful-read backup is useful, but cannot replace keeping every failed attempt.
+
+Record one trial per exported snapshot with Python3.9+:
+
+```sh
+python3 scripts/benchmark.py trials.csv --capture trial-A-01.txt \
+  --configuration A --attempt A-01 --orientation flat --distance-mm 1 \
+  --reference-match yes
+python3 scripts/benchmark.py trials.csv
+```
+
+`--reference-match yes` requires independently comparing the displayed ID against the reference scanner/tag record. Otherwise leave `unknown`, or use `no` for a mismatch. Optional `--measured-hz` and `--relative-amplitude` accept actual scope/pickup readings only; omit them without instruments. Calculated frequencies must never be entered as measurements. The script validates the strategy, rejects duplicate trial IDs, records firmware and available frame counts, and summarizes attempts, app-validated detections, independent reference matches, successful median/range, errors and incomplete cleanup. Failed reads have no invented detection time. CSV files and snapshots may be sensitive.
+
+Use the same jig/orientations/distances, ten-second attempts, at least20trials per position/configuration, and record all failures. Interleave A/B/C/D to reduce ordering effects. Separate cold and learned D sets using distinct CSVs; reset learning only before cold sets. A three-second target is an engineering goal, not a measured guarantee. If A succeeds but B fails, investigate acquisition first. If A/B succeed but C fails, measure carrier/amplitude and compare accepted-frame evidence. A native frame count of zero cannot distinguish absent response, synchronization failure and CRC failure because the public decoder exposes only accepted frames.

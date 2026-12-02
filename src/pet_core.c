@@ -113,11 +113,11 @@ static uint32_t get32(const uint8_t* in) {
 }
 
 void pet_scanner_settings_init(PetScannerSettings* settings) {
-    *settings = (PetScannerSettings){ .mode = 0, .dwell_seconds = 5, .diagnostics = false };
+    *settings = (PetScannerSettings){ .mode = 4, .dwell_seconds = 5, .diagnostics = false };
 }
 
 static bool scanner_settings_valid(const PetScannerSettings* settings) {
-    return settings->mode <= 3 &&
+    return settings->mode <= 4 &&
            (settings->dwell_seconds == 5 || settings->dwell_seconds == 10 ||
             settings->dwell_seconds == 15);
 }
@@ -147,6 +147,101 @@ bool pet_scanner_settings_decode(
     *settings = candidate;
     return true;
 }
+
+#define LEARNING_DISK_SIZE (PET_RAW_SIZE + 13 + PET_LEARNING_FIRMWARE_SIZE)
+
+void pet_learning_init(PetLearning* learning) {
+    memset(learning, 0, sizeof(*learning));
+}
+
+static bool learning_record_valid(const PetLearningRecord* record) {
+    return record->mode <= 2 &&
+           record->requested_hz == (record->mode == 1 ? 134200u : 125000u) &&
+           record->firmware[0] && memchr(record->firmware, 0, sizeof(record->firmware));
+}
+
+bool pet_learning_record(
+    PetLearning* learning, const uint8_t raw[PET_RAW_SIZE], uint8_t mode,
+    uint32_t requested_hz, uint32_t time_to_detection_ms, uint32_t timestamp,
+    const char* firmware) {
+    if(!learning || !raw || !firmware || learning->count > PET_LEARNING_MAX) return false;
+    PetLearningRecord record = {
+        .mode = mode, .requested_hz = requested_hz,
+        .time_to_detection_ms = time_to_detection_ms, .timestamp = timestamp,
+    };
+    size_t length = 0;
+    while(length < sizeof(record.firmware) && firmware[length]) ++length;
+    if(!length || length == sizeof(record.firmware)) return false;
+    memcpy(record.firmware, firmware, length);
+    if(!learning_record_valid(&record)) return false;
+    memcpy(record.raw, raw, PET_RAW_SIZE);
+    if(learning->count == PET_LEARNING_MAX) {
+        memmove(learning->records, learning->records + 1,
+                (PET_LEARNING_MAX - 1) * sizeof(PetLearningRecord));
+        --learning->count;
+    }
+    learning->records[learning->count++] = record;
+    return true;
+}
+
+uint8_t pet_learning_preferred(const PetLearning* learning) {
+    unsigned successes[3] = {0};
+    for(unsigned i = 0; i < learning->count; ++i) ++successes[learning->records[i].mode];
+    uint8_t preferred = 0;
+    for(uint8_t mode = 1; mode < 3; ++mode)
+        if(successes[mode] > successes[preferred]) preferred = mode;
+    return preferred;
+}
+
+size_t pet_learning_encode(const PetLearning* learning, uint8_t* out, size_t capacity) {
+    if(!learning || !out || learning->count > PET_LEARNING_MAX) return 0;
+    size_t size = 16u + learning->count * LEARNING_DISK_SIZE;
+    if(capacity < size) return 0;
+    memcpy(out, "PLR1", 4);
+    put32(out + 4, (uint32_t)size);
+    out[12] = learning->count;
+    memset(out + 13, 0, 3);
+    size_t at = 16;
+    for(unsigned i = 0; i < learning->count; ++i) {
+        const PetLearningRecord* record = &learning->records[i];
+        if(!learning_record_valid(record)) return 0;
+        memcpy(out + at, record->raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        out[at++] = record->mode;
+        put32(out + at, record->requested_hz); at += 4;
+        put32(out + at, record->time_to_detection_ms); at += 4;
+        put32(out + at, record->timestamp); at += 4;
+        memcpy(out + at, record->firmware, PET_LEARNING_FIRMWARE_SIZE);
+        at += PET_LEARNING_FIRMWARE_SIZE;
+    }
+    put32(out + 8, checksum(out + 12, size - 12));
+    return size;
+}
+
+bool pet_learning_decode(PetLearning* learning, const uint8_t* in, size_t size) {
+    if(!learning || !in || size < 16 || size > PET_LEARNING_STORE_MAX ||
+       memcmp(in, "PLR1", 4) || get32(in + 4) != size ||
+       get32(in + 8) != checksum(in + 12, size - 12) ||
+       in[12] > PET_LEARNING_MAX || in[13] || in[14] || in[15] ||
+       size != 16u + in[12] * LEARNING_DISK_SIZE) return false;
+    PetLearning candidate;
+    pet_learning_init(&candidate);
+    candidate.count = in[12];
+    size_t at = 16;
+    for(unsigned i = 0; i < candidate.count; ++i) {
+        PetLearningRecord* record = &candidate.records[i];
+        memcpy(record->raw, in + at, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        record->mode = in[at++];
+        record->requested_hz = get32(in + at); at += 4;
+        record->time_to_detection_ms = get32(in + at); at += 4;
+        record->timestamp = get32(in + at); at += 4;
+        memcpy(record->firmware, in + at, PET_LEARNING_FIRMWARE_SIZE);
+        at += PET_LEARNING_FIRMWARE_SIZE;
+        if(!learning_record_valid(record)) return false;
+    }
+    *learning = candidate;
+    return true;
+}
+
 #define PROFILE_DISK_SIZE (PET_RAW_SIZE + PET_NAME_SIZE + PET_NOTES_SIZE + 8)
 #define HISTORY_DISK_SIZE (PET_RAW_SIZE + 4)
 

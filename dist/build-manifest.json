@@ -11,16 +11,18 @@
   "toolchain_version": "39",
   "source_date_epoch": 1767224159,
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "b71ed4128c572dd2a456adb80928b573fd1014d7eba4b63aabaec97ae6875d3d",
-  "artifact_bytes": 52996,
-  "hardware_validation": "Not tested on physical hardware",
+  "artifact_sha256": "7adc57aebdd0c757f65bd89233b810869f78208dc1374d83f4c15fdc447acf3f",
+  "artifact_bytes": 56648,
+  "hardware_validation": "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md",
   "scanner_modes": [
+    "Auto Detect",
     "Firmware Compatibility",
     "FDX-B Native",
     "Standard Native",
-    "Automatic"
+    "Native alternating"
   ],
-  "default_scanner_mode": "Firmware Compatibility",
+  "default_scanner_mode": "Auto Detect",
+  "cold_start_configuration": "Firmware Compatibility, 125000 Hz",
   "native_requested_carriers_hz": [
     125000,
     134200

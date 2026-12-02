@@ -1,0 +1,67 @@
+# Auto Detect: evidence, policy and limits
+
+## Reported discrepancy
+
+The user reports a complete read at 125000 Hz and no read of the same cat at native 134200 Hz. This is not a controlled comparison: native 125000 parity, actual carrier frequency, pickup amplitude, reference-ID comparison, orientation and repeated detection rate remain unmeasured. The app must preserve the successful firmware path. Antenna detuning is plausible, not an established cause.
+
+## Source comparison
+
+Pinned target: [Momentum mntm-012, e1784e74](https://github.com/Next-Flip/Momentum-Firmware/tree/e1784e7418d8b074e971983ceb6fef0f37e52ae4), API87.1. The app uses exported HAL capture and the runtime FDX-B dictionary descriptor; it does not replace either firmware component.
+
+| Stage | Pinned Momentum / app | Inspected Unleashed |
+| --- | --- | --- |
+| Carrier | Firmware ASKOnly125000; native125000 or134200, HAL duty0.5 | ASK134 selects134200 with the same duty |
+| Stabilization |450ms, then decoder/capture |450ms |
+| Capture |TIM2 PSC63, microsecond pulse and period; rising-edge ISR resets timer counter |Free-running TIM2 with capture-origin subtraction avoids ISR-latency shortening |
+| Input |Reject <=16us; high=pulse, low=period-pulse |Same worker input contract |
+| Decoder |Exported pinned FDX-B, 128/256us intervals with60us windows |Additional parallel rise-to-rise period decoder and running duty-bias correction |
+| Integrity |Firmware preambles, control bits, CRC16; initial frame plus3 identical11-byte payloads |Validation remains required |
+| Switching |Application stops and joins old backend before new session |Dedicated134 mode does not need alternation |
+
+Sources: [Momentum worker](https://github.com/Next-Flip/Momentum-Firmware/blob/e1784e7418d8b074e971983ceb6fef0f37e52ae4/lib/lfrfid/lfrfid_worker_modes.c), [HAL](https://github.com/Next-Flip/Momentum-Firmware/blob/e1784e7418d8b074e971983ceb6fef0f37e52ae4/targets/f7/furi_hal/furi_hal_rfid.c), [FDX-B](https://github.com/Next-Flip/Momentum-Firmware/blob/e1784e7418d8b074e971983ceb6fef0f37e52ae4/lib/lfrfid/protocols/protocol_fdx_b.c); [Unleashed worker](https://github.com/DarkFlippers/unleashed-firmware/blob/789ec24e18b20f4bba9fd0873ce5f668b832bcb0/lib/lfrfid/lfrfid_worker_modes.c), [HAL](https://github.com/DarkFlippers/unleashed-firmware/blob/789ec24e18b20f4bba9fd0873ce5f668b832bcb0/targets/f7/furi_hal/furi_hal_rfid.c), [FDX-B](https://github.com/DarkFlippers/unleashed-firmware/blob/789ec24e18b20f4bba9fd0873ce5f668b832bcb0/lib/lfrfid/protocols/protocol_fdx_b.c). [Official HAL](https://github.com/flipperdevices/flipperzero-firmware/blob/be4fb60ebd1a37e6c7217093f7038694196e1723/targets/f7/furi_hal/furi_hal_rfid.c) is a comparison, not another tested target.
+
+The source investigation found no app pulse/period conversion or carrier-duty defect relative to pinned Momentum. Native resets after an accepted frame, and skipping the trailing low duration when the high duration completes a frame, match that worker. No guessed timing offset or relaxed validation was added. Unleashed's internal changes explain why copying just its requested frequency does not reproduce its entire receive pipeline; they do not establish why this cat failed at134.2kHz. Importing another decoder would violate the chosen public-decoder boundary without evidence that it is necessary.
+
+A source-evident policy defect was corrected: repeated, differing valid frames could previously renew the dwell forever. All automatic dwell extensions now have an absolute five-second ceiling beyond the configured minimum. Raw pulse noise no longer extends dwell.
+
+## Observable feedback
+
+| Observation | Native worker | Firmware worker |
+| --- | --- | --- |
+| Carrier started |HAL call returned; not physical confirmation |Start requested, no independent ready/field measurement |
+| Comparator captures |Count and microsecond timing pairs |Private, unavailable |
+| Coarse pulse activity |64-pair duty ratio0.2..0.8 |SenseStart/End callbacks |
+| Partial synchronization / incomplete frame |Not exposed by public decoder |Not exposed |
+| CRC/control failure count |Not exposed |Not exposed |
+| Decoder-accepted frame |Count each dictionary success |First SenseCardStart callback only |
+| Matching repeats |Native counts; validation unchanged |Private; only final Done exposed |
+| Fully validated identifier |Accepted after unchanged repetition checks |Done callback |
+| RSSI / field amplitude / confidence |Unavailable |Unavailable |
+
+Coarse duty-ratio activity can occur on an empty desk. It is feedback, not a quality score, and never chooses a preferred configuration or extends dwell. Yellow activity LEDs may still respond to noise. Sound, vibration and green success feedback now require a complete accepted identifier. The firmware worker cannot reveal whether its later accepted frames are matching, so its first-frame extension is deliberately bounded rather than fabricated progress.
+
+## Selection and dwell
+
+`Scan Pet` always starts Auto Detect, independent of older manual settings. With no learned successes it starts firmware ASKOnly125kHz. The minimum dwell defaults to5seconds, including450ms stabilization. A recent accepted frame extends the current session until2seconds after that frame, capped at minimum+5seconds. Native accepted frames renew that short grace; raw activity does not. Firmware exposes only the first accepted-frame callback. A complete repeated-frame result wins immediately, without waiting for dwell expiry.
+
+When unproductive, Auto Detect stops capture/carrier or stops and joins the firmware worker, drops the field for50ms, clears decoder/repeat/pairing state, and starts native134200. Subsequent sessions alternate firmware125 and native134200. A learned native125 preference can supply the first session; alternation then still explores134200 and firmware125. No frame or repeated-data state is shared across configurations or overruns.
+
+Public interfaces do not expose an in-progress partial-frame boundary. The policy therefore cannot promise never to interrupt an unknown incomplete frame. Conservative dwell, accepted-frame grace, processing pending reception before checking dwell and unchanged validation are the available safeguards. Cancellation, total timeout and explicit peripheral errors take priority. Errors are visible, not hidden frequency fallbacks.
+
+Manual controls are under **Settings > Advanced / diagnostics > Scan strategy > Run selected strategy**. Available controls are firmware125, native125, native134.2, native alternation starting125, and Auto Detect. The normal scanning screen hides radio details. Advanced test screens and exported diagnostics retain active/requested configuration, calculated timing, per-configuration sessions/durations/counters, terminal state and cleanup outcome.
+
+## Bounded learning
+
+`learning.bin` is independent of `pets.bin` and `scanner.cfg`. Its versioned checksummed PLR1 codec stores the last16 validated accepted reads: original11-byte payload (FDX-B implied), backend, requested carrier, whole-attempt time to first detection, RTC date or0, firmware version and commit. Majority success count selects the next starting configuration; ties prefer firmware125, then native134, then native125. This is success ordering, not a calibrated success-rate model: failed attempts do not prove a carrier is unsuitable. Every unproductive automatic attempt still explores the alternative.
+
+One recoverable write occurs per new accepted result, not per pulse/frame/tick. Automatic duplicate suppression also suppresses learning duplicate results. Learning does not change profile identities or silently remove pets. Missing SD permits RAM learning; missing preferences start cold. A corrupt primary is preserved and locks preference writes, even if a backup exists; a missing primary can recover a valid backup. **Reset learned preferences** requires confirmation, resets only learning, and reports an SD failure rather than claiming persistence. Learning records and backups contain private identifiers even when Auto save profiles is off.
+
+## Hardware limits and deliberate exclusions
+
+Changing PWM frequency is not antenna retuning. Official guidance describes a125kHz-optimized antenna and short animal-chip reading distance; neither antenna Q/bandwidth nor pickup amplitude has been measured here. No public electronic antenna-tuning, receive-gain or safe power-boost control was established in the pinned read APIs. Carrier quantization remains125000 and approximately134453.782Hz for134200 requested at64MHz. TIM2 timing units remain microseconds at both settings.
+
+No broad125..140kHz sweep is implemented. The inspected APIs establish the existing125/134.2 requests, not a characterized safe/beneficial operating sweep. No measured evidence justifies intermediate candidates. No Sub-GHz bypass setting affects this LF antenna or decoder. The app never modifies transmit power, direct timer registers, firmware symbol tables or firmware binaries.
+
+## Verification boundaries
+
+Host tests exercise production worker logic with HAL mocks, synthetic timings through the unmodified pinned FDX-B decoder at both carriers, bounded holds, CRC/control rejection, wrapping clocks, switching/cancellation, repeated starts and cleanup. Core/IO tests cover old PET1/PSC1 compatibility and PLR1 corruption/reset/fault handling. These are not RF trials. See [hardware validation and benchmark collection](hardware_validation.md) for the A/B/C/D procedure. No detection-rate, range or speed improvement is claimed; the reported125/134 discrepancy remains physically unresolved until those trials are performed.

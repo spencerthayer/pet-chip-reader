@@ -14,7 +14,7 @@ Target Momentum `mntm-012`, commit `e1784e7418d8b074e971983ceb6fef0f37e52ae4`, S
 
 ## 134.2 kHz reference
 
-Unleashed commit `789ec24e18b20f4bba9fd0873ce5f668b832bcb0`, `lib/lfrfid/lfrfid_worker_modes.c`, ASK134 path: `furi_hal_rfid_tim_read_start(134200, 0.5)`, same 450 ms stabilization and ASK capture/decoder path. This is the primary native carrier reference, not a portable Momentum worker enum. The native backend uses Momentum's exported read HAL directly and retains its 0.5 duty argument.
+Unleashed commit `789ec24e18b20f4bba9fd0873ce5f668b832bcb0` ASK134 requests134200 at duty0.5 with450ms stabilization. That worker mode is not a portable Momentum enum. Further investigation found Unleashed also changed TIM2 capture to a free-running origin-subtraction scheme and added a duty-bias period decoder. The standalone app still uses pinned Momentum's exported HAL/decoder, not those internal changes. See [full source comparison](adaptive_scanning.md).
 
 ## Ownership and limits
 
@@ -28,4 +28,4 @@ Requested frequency, timer-derived calculated frequency, and physical measuremen
 
 ## Host checks
 
-`python3 tests/test_native.py` builds the actual scanner against deterministic Furi/HAL seams without firmware headers. `python3 tests/test_native.py --firmware-repo /tmp/pet-chip-momentum` additionally extracts the exact pinned firmware FDX-B implementation and bit library with `git show`, compiles them unmodified, and feeds encoder-produced timings through the scanner capture callback and real decoder. Render/storage dependencies alone are stubbed. Real-decoder cases require four matching frames and reject corrupted CRC and control bits. Host seam cases cover carrier calculations, all four modes, five-second switching, timeout/wrap, busy timers and resource-allocation faults, cancellation during each acquisition stage, stop/join/free ordering, dropped-pair noise, changed-frame validation, overflow recovery, repeated scans, and one-shot dictionary-local result delivery. These checks do not measure RF hardware.
+`python3 tests/test_native.py` builds the production scanner against deterministic Furi/HAL mocks. `python3 tests/test_native.py --firmware-repo /tmp/pet-chip-momentum` also extracts unmodified pinned firmware FDX-B/bit-library sources and feeds encoder-produced timings through the app capture callback. Tests cover both carriers, four matching frames, CRC/control rejection, Auto Detect and manual policies, bounded dwell, cancellation/timeout/wrap, peripheral/allocation failures, overflow, repeated starts and cleanup. Render/storage dependencies alone are stubbed. These tests do not measure RF hardware or establish native parity.

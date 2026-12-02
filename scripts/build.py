@@ -66,9 +66,10 @@ def main():
     manifest["artifact"] = artifact.name
     manifest["artifact_sha256"] = sha256(artifact)
     manifest["artifact_bytes"] = artifact.stat().st_size
-    manifest["hardware_validation"] = "Not tested on physical hardware"
-    manifest["scanner_modes"] = ["Firmware Compatibility", "FDX-B Native", "Standard Native", "Automatic"]
-    manifest["default_scanner_mode"] = "Firmware Compatibility"
+    manifest["hardware_validation"] = "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md"
+    manifest["scanner_modes"] = ["Auto Detect", "Firmware Compatibility", "FDX-B Native", "Standard Native", "Native alternating"]
+    manifest["default_scanner_mode"] = "Auto Detect"
+    manifest["cold_start_configuration"] = "Firmware Compatibility, 125000 Hz"
     manifest["native_requested_carriers_hz"] = [125000, 134200]
     manifest["physical_carrier_measurement"] = "Not measured"
     (DIST / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

@@ -23,5 +23,9 @@ Target: Momentum mntm-012, API 87.1. Evidence: `api_symbols.csv` from the SDK wh
 | Firmware private buffer/varint worker internals | `buffer_stream_*`, `varint_pair_*` | Not exported in this SDK | Application-owned bounded acquisition buffering; no private-address resolution |
 | Exclusive RFID reservation | No universal RFID acquire/release function found | Unavailable | Application serializes its backends and checks busy timer buses; no hardcoded registers or firmware patch |
 | RSSI, physical frequency or field amplitude | No measurement API in this read path | Unavailable | Explicitly unmeasured, no proximity/confidence display |
+| Accepted-frame feedback | Native dictionary success; firmware `LFRFIDWorkerReadSenseCardStart` callback | Public interfaces above | Native counts each accepted frame; firmware exposes only first-frame activity, not repeat counts |
+| Partial synchronization / CRC failures | No public per-stage decoder accessor | Unavailable | Cannot distinguish no response, failed synchronization and bad CRC from an empty accepted-frame count |
+
+Auto Detect adds no private imports. It sequentially uses the same exported firmware/native paths; learned configuration and diagnostic storage are application code. Unleashed's capture-origin and duty-bias decoder changes are firmware internals, not exported Momentum capabilities.
 
 Exact timer and acquisition semantics, source links and quantization are in [carrier control](carrier_control.md). Exported APIs make the standalone read pipeline possible. They do not provide a general coexistence guarantee against arbitrary background code using the same comparator or timers.

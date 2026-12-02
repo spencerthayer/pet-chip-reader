@@ -28,6 +28,9 @@
 #define PET_SCANNER_FILE PET_DIR "/scanner.cfg"
 #define PET_SCANNER_BACKUP PET_DIR "/scanner.bak"
 #define PET_SCANNER_TEMP PET_DIR "/scanner.tmp"
+#define PET_LEARNING_FILE PET_DIR "/learning.bin"
+#define PET_LEARNING_BACKUP PET_DIR "/learning.bak"
+#define PET_LEARNING_TEMP PET_DIR "/learning.tmp"
 #define AAHA_URL "https://www.aaha.org/for-veterinary-professionals/microchip-search/"
 
 enum { ViewMenu, ViewScan, ViewWidget, ViewSettings, ViewInput, ViewText, ViewCount };
@@ -35,24 +38,24 @@ typedef enum {
     PageHome, PageScan, PageResult, PageActions, PageProfiles, PageHistory,
     PageProfile, PageDetails, PageLookup, PageSettings, PageExport, PageInput,
     PageConfirmDelete, PageConfirmClear, PageMessage, PageDiagnostics,
+    PageAdvanced, PageConfirmLearning,
 } PetPage;
 enum {
     EventScan = 1, EventProfiles, EventHistory, EventSettings, EventHelp,
     EventActions, EventDetails, EventLookup, EventSave, EventName, EventNotes,
     EventDelete, EventConfirm, EventExport, EventCsv, EventJson, EventClear,
     EventEditDone, EventResultBack, EventDiagnostics, EventDiagnosticExport,
-    EventProfileActions,
+    EventProfileActions, EventAdvanced, EventManualScan, EventResetLearning,
     EventScannerSettingBase = 500,
     EventProfileBase = 100, EventHistoryBase = 200, EventSettingBase = 400,
 };
-enum { ScannerBackend, ScannerCarrier, ScannerAutomatic, ScannerDwell, ScannerDiagnostics, ScannerSettingCount };
+enum { ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount };
 typedef struct {
     uint32_t seconds;
     uint32_t requested_hz;
     uint8_t frame;
-    bool continuous;
     bool native;
-    bool automatic;
+    bool technical;
 } ScanModel;
 typedef struct {
     ViewDispatcher* dispatcher;
@@ -73,10 +76,9 @@ typedef struct {
     PetScannerSettings scanner_settings;
     PetScannerStatus scanner_status;
     bool scanner_settings_locked;
+    PetLearning learning;
+    bool learning_locked;
     const NotificationSequence* scan_led;
-    bool signal_feedback_active;
-    bool signal_feedback_sent;
-    uint32_t signal_feedback_ms;
     uint32_t scan_led_hz;
     bool scan_cancelled;
     bool scan_diagnostics;
@@ -107,6 +109,8 @@ static void show_history(PetApp* app);
 static void show_profile(PetApp* app);
 static void show_settings(PetApp* app);
 static void start_scan(PetApp* app, bool manual);
+static void show_advanced(PetApp* app);
+static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode);
 static void show_diagnostics(PetApp* app);
 static void persist_diagnostics(PetApp* app);
 
@@ -219,7 +223,7 @@ static void load_scanner_settings(PetApp* app) {
     storage_file_free(file);
     if(!ok) {
         app->scanner_settings_locked = true;
-        snprintf(app->status, sizeof(app->status), "Invalid scanner.cfg preserved. Firmware defaults; settings RAM only.");
+        snprintf(app->status, sizeof(app->status), "Invalid scanner.cfg preserved. Auto defaults; settings RAM only.");
     }
 }
 
@@ -242,43 +246,60 @@ static bool save_scanner_settings(PetApp* app) {
     return ok;
 }
 
+static void load_learning(PetApp* app) {
+    pet_learning_init(&app->learning);
+    const char* path = PET_LEARNING_FILE;
+    if(!exists(app, path)) {
+        if(exists(app, PET_LEARNING_BACKUP)) path = PET_LEARNING_BACKUP;
+        else return;
+    }
+    uint8_t bytes[PET_LEARNING_STORE_MAX];
+    File* file = storage_file_alloc(app->storage);
+    bool ok = storage_file_open(file, path, FSAM_READ, FSOM_OPEN_EXISTING);
+    size_t size = ok ? storage_file_size(file) : 0;
+    ok = ok && size >= 16 && size <= sizeof(bytes) && storage_file_read(file, bytes, size) == size &&
+         pet_learning_decode(&app->learning, bytes, size);
+    if(storage_file_is_open(file)) storage_file_close(file);
+    storage_file_free(file);
+    if(!ok) {
+        pet_learning_init(&app->learning);
+        app->learning_locked = true;
+        snprintf(app->status, sizeof(app->status), "Invalid learning.bin kept. Auto uses defaults; learning RAM only.");
+    }
+}
+
+static bool save_learning(PetApp* app) {
+    if(app->learning_locked) return false;
+    uint8_t bytes[PET_LEARNING_STORE_MAX];
+    size_t size = pet_learning_encode(&app->learning, bytes, sizeof(bytes));
+    storage_common_mkdir(app->storage, PET_DIR);
+    File* file = storage_file_alloc(app->storage);
+    bool ok = size && storage_file_open(file, PET_LEARNING_TEMP, FSAM_WRITE, FSOM_CREATE_ALWAYS);
+    if(ok) ok = storage_file_write(file, bytes, size) == size && storage_file_sync(file);
+    if(storage_file_is_open(file) && !storage_file_close(file)) ok = false;
+    storage_file_free(file);
+    StoragePaths paths = { app, { PET_LEARNING_FILE, PET_LEARNING_BACKUP, PET_LEARNING_TEMP } };
+    return ok && pet_store_replace(&storage_ops, &paths);
+}
+
+static void learn_detection(PetApp* app, const uint8_t* raw) {
+    const PetScannerStatus* s = &app->scanner_status;
+    const Version* version = version_get();
+    char firmware[32];
+    snprintf(firmware, sizeof(firmware), "%.19s %.10s",
+        version_get_version(version), version_get_githash(version));
+    if(pet_learning_record(&app->learning, raw, s->active_mode, s->requested_hz,
+        s->time_to_first_ms, timestamp(), firmware) && !save_learning(app))
+        snprintf(app->status, sizeof(app->status), "Scan preference RAM only. Check SD or reset corrupt preferences.");
+}
+
 static void stop_scan_led(PetApp* app) {
     if(app->scan_led) notification_message(app->notifications, &sequence_blink_stop);
     app->scan_led = NULL;
     app->scan_led_hz = 0;
 }
 
-static const NotificationMessage signal_hum = {
-    .type = NotificationMessageTypeSoundOn,
-    .data.sound = {.frequency = 130.81f, .volume = 0.12f},
-};
-static const NotificationSequence signal_tone = {
-    &signal_hum, &message_delay_100, &message_sound_off, NULL,
-};
-static const NotificationSequence signal_haptic = {
-    &message_vibro_on, &message_delay_25, &message_vibro_off, NULL,
-};
-static const NotificationSequence result_haptic = {
-    &message_vibro_on, &message_delay_250, &message_vibro_off, NULL,
-};
-static void update_signal_feedback(PetApp* app) {
-    const PetScannerStatus* status = &app->scanner_status;
-    bool active = status->state == PetScannerReading &&
-                  (status->signal_sensed || status->frame_sensed);
-    if(!active) { app->signal_feedback_active = false; return; }
-    if(app->signal_feedback_active) return;
-    app->signal_feedback_active = true;
-    uint32_t now = now_ms();
-    if(app->signal_feedback_sent && (uint32_t)(now - app->signal_feedback_ms) < 2000u) return;
-    if(!app->db->settings[PetSound] && !app->db->settings[PetVibration]) return;
-    app->signal_feedback_sent = true;
-    app->signal_feedback_ms = now;
-    if(app->db->settings[PetSound]) notification_message(app->notifications, &signal_tone);
-    if(app->db->settings[PetVibration]) notification_message(app->notifications, &signal_haptic);
-}
-
 static void update_scan_led(PetApp* app) {
-    update_signal_feedback(app);
     const PetScannerStatus* status = &app->scanner_status;
     if(!app->db->settings[PetLed] ||
        (status->state != PetScannerStarting && status->state != PetScannerReading)) {
@@ -303,13 +324,15 @@ static void stop_worker(PetApp* app) {
        app->scanner_status.state == PetScannerSwitching) app->scan_cancelled = true;
     pet_scanner_stop(app->worker);
     stop_scan_led(app);
-    app->signal_feedback_active = false;
     pet_scanner_get_status(app->worker, &app->scanner_status);
     persist_diagnostics(app);
 }
 static const NotificationSequence result_tone = {
     &message_note_c5, &message_delay_100, &message_note_e5, &message_delay_100,
     &message_note_g5, &message_delay_100, &message_sound_off, NULL,
+};
+static const NotificationSequence result_haptic = {
+    &message_vibro_on, &message_delay_250, &message_vibro_off, NULL,
 };
 static void notify_result(PetApp* app) {
     if(app->db->settings[PetVibration]) notification_message(app->notifications, &result_haptic);
@@ -324,10 +347,10 @@ static void menu_callback(void* context, uint32_t event) { send_event(context, e
 static void button_callback(GuiButtonType button, InputType type, void* context) {
     if(type != InputTypeShort) return;
     PetApp* app = context;
-    if(app->page == PageConfirmDelete || app->page == PageConfirmClear)
+    if(app->page == PageConfirmDelete || app->page == PageConfirmClear || app->page == PageConfirmLearning)
         send_event(app, button == GuiButtonTypeRight ? EventConfirm : EventResultBack);
     else if(app->page == PageResult)
-        send_event(app, button == GuiButtonTypeLeft ? EventScan : EventActions);
+        send_event(app, button == GuiButtonTypeRight ? EventScan : EventActions);
     else if(app->page == PageProfile)
         send_event(app, button == GuiButtonTypeRight ? EventProfileActions : EventResultBack);
 }
@@ -353,10 +376,10 @@ static void show_message(PetApp* app, const char* message, PetPage back) {
 }
 static void show_home(PetApp* app) {
     pet_scan_cancel(&app->scan);
-    menu_begin(app, PageHome, "Pet Chip Reader");
-    menu_item(app, "Scan FDX-B", EventScan);
-    menu_item(app, "Pet profiles", EventProfiles);
-    menu_item(app, "Scan history", EventHistory);
+    menu_begin(app, PageHome, "Pet Chip");
+    menu_item(app, "Scan Pet", EventScan);
+    menu_item(app, "Saved Pets", EventProfiles);
+    menu_item(app, "History", EventHistory);
     menu_item(app, "Settings", EventSettings);
     menu_item(app, "Help / storage status", EventHelp);
     menu_show(app);
@@ -366,12 +389,10 @@ static void scan_draw(Canvas* canvas, void* context) {
     ScanModel* model = context;
     canvas_clear(canvas);
     canvas_set_font(canvas, FontPrimary);
-    canvas_draw_str_aligned(canvas, 64, 9, AlignCenter, AlignBottom,
-        model->native ? "Native FDX-B" : "Firmware FDX-B");
+    canvas_draw_str_aligned(canvas, 64, 9, AlignCenter, AlignBottom, "Pet Chip");
     canvas_set_font(canvas, FontSecondary);
     char elapsed[40];
-    snprintf(elapsed, sizeof(elapsed), "%lus %s", (unsigned long)model->seconds,
-        model->continuous ? "continuous" : "30s attempt");
+    snprintf(elapsed, sizeof(elapsed), "Searching... %lus", (unsigned long)model->seconds);
     canvas_draw_str_aligned(canvas, 64, 20, AlignCenter, AlignBottom, elapsed);
     /* Vector animation, not a signal-strength measurement. */
     canvas_draw_rframe(canvas, 47, 24, 34, 16, 7);
@@ -381,11 +402,10 @@ static void scan_draw(Canvas* canvas, void* context) {
         canvas_draw_line(canvas, 40 - i * 4, 27 - i, 40 - i * 4, 37 + i);
         canvas_draw_line(canvas, 88 + i * 4, 27 - i, 88 + i * 4, 37 + i);
     }
-    if(model->requested_hz)
-        snprintf(elapsed, sizeof(elapsed), "Req %lu Hz%s", (unsigned long)model->requested_hz,
-            model->automatic ? " Auto" : "");
-    else snprintf(elapsed, sizeof(elapsed), "%s",
-        model->native ? "Carrier: initializing" : "Carrier: firmware controlled");
+    if(model->technical) {
+        snprintf(elapsed, sizeof(elapsed), "%s %lu Hz", model->native ? "Native" : "Firmware",
+            (unsigned long)model->requested_hz);
+    } else snprintf(elapsed, sizeof(elapsed), "Hold close and still");
     canvas_draw_str_aligned(canvas, 64, 50, AlignCenter, AlignBottom, elapsed);
     elements_button_left(canvas, "Cancel");
     elements_button_right(canvas, "Restart");
@@ -397,6 +417,9 @@ static bool scan_input(InputEvent* input, void* context) {
     return false;
 }
 static void start_scan(PetApp* app, bool manual) {
+    start_scan_mode(app, manual, PetScannerAutoDetect);
+}
+static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     stop_worker(app);
     if(!app->worker) {
         show_message(app, "Firmware FDX-B decoder unavailable or incompatible. Use the documented Momentum firmware/SDK.", PageHome);
@@ -410,7 +433,8 @@ static void start_scan(PetApp* app, bool manual) {
     pet_scan_start(&app->scan, now_ms(), manual);
     app->recognized_temperature = false;
     PetScannerConfig config = {
-        .mode = (PetScannerMode)app->scanner_settings.mode,
+        .mode = mode,
+        .preferred_mode = pet_learning_preferred(&app->learning),
         .dwell_ms = (uint32_t)app->scanner_settings.dwell_seconds * 1000u,
         .timeout_ms = app->db->settings[PetContinuous] ? 0 : 30000,
         .diagnostics = app->scanner_settings.diagnostics,
@@ -419,7 +443,7 @@ static void start_scan(PetApp* app, bool manual) {
         stop_worker(app);
         pet_scan_cancel(&app->scan);
         char error[224];
-        snprintf(error, sizeof(error), "Scanner start failed: %s\nSelect Firmware in Settings to use compatibility mode.",
+        snprintf(error, sizeof(error), "Scanner start failed: %s\nUse Advanced > Scan strategy > Firmware for a manual compatibility test.",
             app->scanner_status.error);
         show_message(app, error, PageHome);
         return;
@@ -428,11 +452,10 @@ static void start_scan(PetApp* app, bool manual) {
     update_scan_led(app);
     app->page = PageScan;
     with_view_model(app->scan_view, ScanModel * model, {
-        model->seconds = 0; model->frame = 0; model->continuous = app->db->settings[PetContinuous];
+        model->seconds = 0; model->frame = 0;
         model->native = config.mode != PetScannerFirmware;
-        model->automatic = config.mode == PetScannerAutomatic;
-        model->requested_hz = config.mode == PetScannerFirmware ? 0 :
-            config.mode == PetScannerNativeStandard ? 125000 : 134200;
+        model->requested_hz = config.mode == PetScannerNativeFDXB ? 134200 : 125000;
+        model->technical = config.mode != PetScannerAutoDetect;
     }, true);
     view_dispatcher_switch_to_view(app->dispatcher, ViewScan);
 }
@@ -450,9 +473,9 @@ static void show_result(PetApp* app) {
     else snprintf(extra, sizeof(extra), "FDX-B decoder validated");
     widget_add_string_element(app->widget, 64, 39, AlignCenter, AlignBottom, FontSecondary, extra);
     widget_add_string_element(app->widget, 64, 49, AlignCenter, AlignBottom, FontSecondary,
-        app->scan.state == PetResumePending ? "Resuming in 3s. Right: actions." : (app->detection_saved ? "Saved to SD. Right: actions" : "Not saved. Right: actions"));
-    widget_add_button_element(app->widget, GuiButtonTypeLeft, "Restart", button_callback, app);
-    widget_add_button_element(app->widget, GuiButtonTypeRight, "Actions", button_callback, app);
+        app->scan.state == PetResumePending ? "Resuming in 3s. OK: details." : (app->detection_saved ? "Saved Pet" : "Not saved"));
+    widget_add_button_element(app->widget, GuiButtonTypeCenter, "Details", button_callback, app);
+    widget_add_button_element(app->widget, GuiButtonTypeRight, "Scan", button_callback, app);
     view_dispatcher_switch_to_view(app->dispatcher, ViewWidget);
 }
 static void show_actions(PetApp* app) {
@@ -561,56 +584,70 @@ static void setting_changed(VariableItem* item) {
     }
 }
 static void settings_enter(void* context, uint32_t index) {
-    const uint32_t first = PET_SETTINGS_COUNT + ScannerSettingCount;
-    if(index < first) {
-        VariableItem* item = variable_item_list_get(((PetApp*)context)->settings, index);
-        uint8_t count = index == PET_SETTINGS_COUNT + ScannerDwell ? 3 : 2;
-        variable_item_set_current_value_index(item, (variable_item_get_current_value_index(item) + 1) % count);
+    PetApp* app = context;
+    if(app->page == PageAdvanced) {
+        if(index < ScannerSettingCount) {
+            VariableItem* item = variable_item_list_get(app->settings, index);
+            uint8_t count = index == ScannerMode ? 5 : index == ScannerDwell ? 3 : 2;
+            variable_item_set_current_value_index(item, (variable_item_get_current_value_index(item) + 1) % count);
+            setting_changed(item);
+        } else {
+            static const uint32_t events[] = {EventManualScan, EventDiagnostics, EventDiagnosticExport, EventResetLearning};
+            if(index - ScannerSettingCount < COUNT_OF(events)) send_event(app, events[index - ScannerSettingCount]);
+        }
+    } else if(index < PET_SETTINGS_COUNT) {
+        VariableItem* item = variable_item_list_get(app->settings, index);
+        variable_item_set_current_value_index(item, !variable_item_get_current_value_index(item));
         setting_changed(item);
-    } else if(index == first) send_event(context, EventDiagnostics);
-    else if(index == first + 1) send_event(context, EventDiagnosticExport);
-    else if(index == first + 2) send_event(context, EventExport);
-    else if(index == first + 3) send_event(context, EventClear);
+    } else {
+        static const uint32_t events[] = {EventAdvanced, EventExport, EventClear};
+        if(index - PET_SETTINGS_COUNT < COUNT_OF(events)) send_event(app, events[index - PET_SETTINGS_COUNT]);
+    }
 }
 static void show_settings(PetApp* app) {
     app->page = PageSettings;
     variable_item_list_reset(app->settings);
+    memset(app->scanner_items, 0, sizeof(app->scanner_items));
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) {
         VariableItem* item = variable_item_list_add(app->settings, setting_names[i], 2, setting_changed, app);
         variable_item_set_current_value_index(item, app->db->settings[i]);
         variable_item_set_current_value_text(item, app->db->settings[i] ? "On" : "Off");
     }
-    static const char* names[ScannerSettingCount] = {
-        "Scanner backend", "Native carrier", "Auto switching", "Auto dwell", "Diagnostics",
-    };
-    static const uint8_t counts[ScannerSettingCount] = {2, 2, 2, 3, 2};
-    bool native = app->scanner_settings.mode != PetScannerFirmware;
-    uint8_t indices[ScannerSettingCount] = {
-        native, app->scanner_settings.mode == PetScannerNativeStandard,
-        app->scanner_settings.mode == PetScannerAutomatic,
-        app->scanner_settings.dwell_seconds / 5 - 1, app->scanner_settings.diagnostics,
-    };
+    variable_item_list_add(app->settings, "Advanced / diagnostics", 1, NULL, app);
+    variable_item_list_add(app->settings, "Export history", 1, NULL, app);
+    variable_item_list_add(app->settings, "Clear scan history", 1, NULL, app);
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i)
+        app->setting_items[i] = variable_item_list_get(app->settings, i);
+    variable_item_list_set_selected_item(app->settings, 0);
+    variable_item_list_set_enter_callback(app->settings, settings_enter, app);
+    view_dispatcher_switch_to_view(app->dispatcher, ViewSettings);
+}
+static void show_advanced(PetApp* app) {
+    app->page = PageAdvanced;
+    variable_item_list_reset(app->settings);
+    memset(app->setting_items, 0, sizeof(app->setting_items));
+    static const char* mode_names[] = {"Auto Detect", "Firmware 125k", "Native 125k", "Native 134.2k", "Native alternating"};
+    static const uint8_t mode_indices[] = {1, 3, 2, 4, 0};
+    uint8_t indices[] = {mode_indices[app->scanner_settings.mode],
+        app->scanner_settings.dwell_seconds / 5 - 1, app->scanner_settings.diagnostics};
     static const char* dwells[] = {"5 seconds", "10 seconds", "15 seconds"};
-    const char* values[ScannerSettingCount] = {
-        native ? "Native" : "Firmware",
-        !native ? "Firmware" : indices[ScannerCarrier] ? "125000 Hz" : "134200 Hz",
-        indices[ScannerAutomatic] ? "On (134 first)" : "Off",
-        dwells[indices[ScannerDwell]], app->scanner_settings.diagnostics ? "On" : "Off",
-    };
+    const char* values[] = {mode_names[indices[ScannerMode]], dwells[indices[ScannerDwell]],
+        app->scanner_settings.diagnostics ? "On" : "Off"};
+    static const char* names[] = {"Scan strategy", "Minimum dwell", "Diagnostics"};
+    static const uint8_t counts[] = {5, 3, 2};
     for(unsigned i = 0; i < ScannerSettingCount; ++i) {
         VariableItem* item = variable_item_list_add(app->settings, names[i], counts[i], setting_changed, app);
         variable_item_set_current_value_index(item, indices[i]);
         variable_item_set_current_value_text(item, values[i]);
     }
+    variable_item_list_add(app->settings, "Run selected strategy", 1, NULL, app);
     variable_item_list_add(app->settings, "View scan diagnostics", 1, NULL, app);
     variable_item_list_add(app->settings, "Export scan diagnostics", 1, NULL, app);
-    variable_item_list_add(app->settings, "Export history", 1, NULL, app);
-    variable_item_list_add(app->settings, "Clear scan history", 1, NULL, app);
-    /* SDK items live in a growable array. Cache pointers only after every append. */
-    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i)
-        app->setting_items[i] = variable_item_list_get(app->settings, i);
+    variable_item_list_add(app->settings, "Reset learned preferences", 1, NULL, app);
+    /* The SDK growable array can relocate on every append. */
     for(unsigned i = 0; i < ScannerSettingCount; ++i)
-        app->scanner_items[i] = variable_item_list_get(app->settings, PET_SETTINGS_COUNT + i);
+        app->scanner_items[i] = variable_item_list_get(app->settings, i);
+    variable_item_list_set_selected_item(app->settings, 0);
     variable_item_list_set_enter_callback(app->settings, settings_enter, app);
     view_dispatcher_switch_to_view(app->dispatcher, ViewSettings);
 }
@@ -644,67 +681,59 @@ static void export_database(PetApp* app, bool json) {
 static void render_diagnostics(PetApp* app) {
     const PetScannerStatus* s = &app->scanner_status;
     const Version* version = version_get();
+    static const char* modes[] = {"Firmware 125000", "Native 134200", "Native 125000",
+        "Native alternating", "Auto Detect"};
+    static const char* states[] = {"Idle", "Starting", "Reading", "Switching", "Detected", "Timed out", "Stopped", "Error"};
     furi_string_printf(app->content,
-        "Scanner diagnostics: %s\nRunning firmware: %s %s\nBranch: %s\nCommit: %s\n"
-        "Build SDK: Momentum mntm-012 API 87.1\nRuntime API: not queried\n"
-        "Native hardware verification: pending\n",
-        app->scan_diagnostics ? "enabled for last scan" : "disabled for last scan",
-        version_get_firmware_origin(version), version_get_version(version),
-        version_get_gitbranch(version), version_get_githash(version));
+        "Running firmware: %s %s\nCommit: %s\nBuild SDK: Momentum mntm-012 API 87.1\n"
+        "Runtime API: not queried\nMeasured carrier / RSSI: unavailable\n"
+        "Native RF verification: pending\nLearned successes: %u / 16\nPreferred: %s\nLearning SD: %s\n",
+        version_get_firmware_origin(version), version_get_version(version), version_get_githash(version),
+        app->learning.count, modes[pet_learning_preferred(&app->learning)],
+        app->learning_locked ? "corrupt file preserved; RAM only" : "check save status");
     if(!app->scan_attempted) {
         furi_string_cat(app->content, "\nNo scan attempted this session.\n");
         return;
     }
-    static const char* modes[] = {"Firmware", "Native 134200 Hz", "Native 125000 Hz", "Automatic 134200/125000 Hz"};
-    static const char* states[] = {"Idle", "Starting", "Reading", "Switching", "Detected", "Timed out", "Stopped", "Error"};
     furi_string_cat_printf(app->content,
-        "\nBackend: %s\nMode: %s\nState: %s\n",
-        s->mode == PetScannerFirmware ? "Firmware compatibility" : "Native read-only",
-        modes[s->mode], states[s->state]);
-    if(!app->scan_diagnostics) {
-        furi_string_cat_printf(app->content,
-            "Scan duration: %" PRIu32 " ms\nInit/acquisition error: %s\n"
-            "Cancellation requested: %s\nCleanup complete: %s\n"
-            "Detailed diagnostics disabled. Enable Diagnostics in Settings before scanning.\n",
-            s->scan_duration_ms, s->error[0] ? s->error : "none reported",
-            app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no");
-        return;
-    }
-    if(s->mode == PetScannerFirmware) {
-        furi_string_cat(app->content,
-            "Requested carrier: firmware controlled\nCalculated carrier: unavailable (firmware controlled)\n");
-    } else {
-        furi_string_cat_printf(app->content,
-            "Requested carrier: %" PRIu32 " Hz\nCalculated carrier: %.3f Hz\nTimer clock: %" PRIu32 " Hz\n"
-            "PSC register: %" PRIu32 "\nARR register: %" PRIu32 "\nCCR register: %" PRIu32 "\n",
-            s->requested_hz, s->calculated_hz, s->timer_clock_hz, s->prescaler, s->autoreload, s->compare);
-    }
-    furi_string_cat_printf(app->content,
-        "Measured carrier: unavailable (no scope measurement)\n"
-        "Scan duration: %" PRIu32 " ms\nValidated detections: %" PRIu32 "\n",
-        s->scan_duration_ms, s->validated_detections);
-    if(s->mode == PetScannerFirmware) {
-        furi_string_cat(app->content,
-            "Acquisition events: unavailable (firmware API)\n"
-            "Decoder events: unavailable (firmware API)\n"
-            "Acquisition overruns: unavailable (firmware API)\n");
-    } else {
-        furi_string_cat_printf(app->content,
-            "Acquisition events: %" PRIu32 "\nDecoder events: %" PRIu32 "\n"
-            "Acquisition overruns: %" PRIu32 "\n",
-            s->acquisition_events, s->decoder_events, s->overruns);
-    }
+        "\nStrategy: %s\nActive backend/carrier: %s\nState: %s\n"
+        "Scan duration: %" PRIu32 " ms\nValidated detections: %" PRIu32 "\n"
+        "Frequency switches: %" PRIu32 "\nInit/acquisition error: %s\n"
+        "Cancellation requested: %s\nCleanup complete: %s\n",
+        modes[s->mode], modes[s->active_mode], states[s->state], s->scan_duration_ms,
+        s->validated_detections, s->frequency_switches, s->error[0] ? s->error : "none reported",
+        app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no");
     if(s->validated_detections)
         furi_string_cat_printf(app->content, "Time to first detection: %" PRIu32 " ms\n", s->time_to_first_ms);
-    else furi_string_cat(app->content, "Time to first detection: unavailable\n");
+    if(!app->scan_diagnostics) {
+        furi_string_cat(app->content, "Detailed diagnostics disabled. Enable in Advanced before scanning.\n");
+        return;
+    }
+    if(s->active_mode == PetScannerFirmware)
+        furi_string_cat(app->content, "Requested carrier: firmware-controlled 125000 Hz\nCalculated carrier: unavailable\n");
+    else
+        furi_string_cat_printf(app->content,
+            "Requested carrier: %" PRIu32 " Hz\nCalculated carrier: %.3f Hz\nTimer clock: %" PRIu32 " Hz\n"
+            "PSC: %" PRIu32 "\nARR: %" PRIu32 "\nCCR: %" PRIu32 "\n",
+            s->requested_hz, s->calculated_hz, s->timer_clock_hz, s->prescaler, s->autoreload, s->compare);
+    for(unsigned i = 0; i < 3; ++i) {
+        const PetScannerConfigurationStats* c = &s->configurations[i];
+        furi_string_cat_printf(app->content, "\n%s\nSessions: %" PRIu32 "\nDuration: %" PRIu32 " ms\n",
+            modes[i], c->attempts, c->duration_ms);
+        if(i == PetScannerFirmware)
+            furi_string_cat_printf(app->content,
+                "First accepted-frame callbacks: %" PRIu32 "\nPulse/per-frame/repeat counts: unavailable\n",
+                c->decoder_events);
+        else
+            furi_string_cat_printf(app->content,
+                "Capture events (may be noise): %" PRIu32 "\nAccepted frames: %" PRIu32 "\n"
+                "Matching repeats: %" PRIu32 "\n",
+                c->acquisition_events, c->decoder_events, c->decoded_matches);
+    }
     furi_string_cat_printf(app->content,
-        "Frequency switches: %" PRIu32 "\n"
-        "Init/acquisition error: %s\nCancellation requested: %s\nCleanup complete: %s\n"
-        "Auto dwell configured: %u seconds\n"
-        "Snapshot copied under worker lock; no ISR logging.\n",
-        s->frequency_switches, s->error[0] ? s->error : "none reported",
-        app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no",
-        app->scanner_settings.dwell_seconds);
+        "\nNative overruns: %" PRIu32 "\nMinimum dwell: %u seconds\n"
+        "Partial sync / CRC failures: unavailable\nNo ISR logging. No proximity or confidence estimate.\n",
+        s->overruns, app->scanner_settings.dwell_seconds);
 }
 
 static bool load_saved_diagnostics(PetApp* app) {
@@ -739,7 +768,7 @@ static bool load_saved_diagnostics(PetApp* app) {
 
 static void show_diagnostics(PetApp* app) {
     if(app->scan_attempted || !load_saved_diagnostics(app)) render_diagnostics(app);
-    show_text(app, PageDiagnostics, PageSettings);
+    show_text(app, PageDiagnostics, PageAdvanced);
 }
 
 static bool save_diagnostic_file(PetApp* app, bool last_read) {
@@ -783,13 +812,13 @@ static void persist_diagnostics(PetApp* app) {
 
 static void export_diagnostics(PetApp* app) {
     if(!app->scan_attempted) {
-        show_message(app, "No scan in this session.\nSaved diagnostics retained.\nUse View scan diagnostics.", PageSettings);
+        show_message(app, "No scan in this session.\nSaved diagnostics retained.\nUse View scan diagnostics.", PageAdvanced);
         return;
     }
     render_diagnostics(app);
     bool ok = save_scan_diagnostics(app);
     show_message(app, ok ? "Diagnostics saved to\napps_data/pet_chip_reader/diagnostics.txt" :
-        "Diagnostics export failed. Check SD.", PageSettings);
+        "Diagnostics export failed. Check SD.", PageAdvanced);
 }
 
 static void go_back(PetApp* app, PetPage page) {
@@ -797,6 +826,7 @@ static void go_back(PetApp* app, PetPage page) {
     else if(page == PageProfiles) show_profiles(app);
     else if(page == PageHistory) show_history(app);
     else if(page == PageSettings) show_settings(app);
+    else if(page == PageAdvanced) show_advanced(app);
     else if(page == PageActions) show_actions(app);
     else if(page == PageExport) {
         menu_begin(app, PageExport, "Export (replaces old export)");
@@ -813,6 +843,7 @@ static bool back_callback(void* context) {
     case PageProfile: show_profiles(app); break;
     case PageInput: case PageConfirmDelete: show_profile(app); break;
     case PageConfirmClear: case PageExport: show_settings(app); break;
+    case PageAdvanced: case PageConfirmLearning: show_settings(app); break;
     case PageDetails: case PageLookup: case PageMessage: case PageDiagnostics: go_back(app, app->return_page); break;
     default: show_home(app); break;
     }
@@ -823,15 +854,16 @@ static bool custom_callback(void* context, uint32_t event) {
     if(event >= EventScannerSettingBase && event < EventScannerSettingBase + ScannerSettingCount) {
         unsigned i = event - EventScannerSettingBase;
         uint8_t value = variable_item_get_current_value_index(app->scanner_items[i]);
-        if(i == ScannerBackend) app->scanner_settings.mode = value ? PetScannerNativeFDXB : PetScannerFirmware;
-        else if(i == ScannerCarrier) app->scanner_settings.mode = value ? PetScannerNativeStandard : PetScannerNativeFDXB;
-        else if(i == ScannerAutomatic) app->scanner_settings.mode = value ? PetScannerAutomatic : PetScannerNativeFDXB;
-        else if(i == ScannerDwell) app->scanner_settings.dwell_seconds = (value + 1) * 5;
+        if(i == ScannerMode) {
+            static const PetScannerMode modes[] = {PetScannerAutoDetect, PetScannerFirmware,
+                PetScannerNativeStandard, PetScannerNativeFDXB, PetScannerAutomatic};
+            app->scanner_settings.mode = modes[value];
+        } else if(i == ScannerDwell) app->scanner_settings.dwell_seconds = (value + 1) * 5;
         else app->scanner_settings.diagnostics = value != 0;
-        if(!save_scanner_settings(app)) show_message(app, app->status, PageSettings);
+        if(!save_scanner_settings(app)) show_message(app, app->status, PageAdvanced);
         else {
             uint8_t selected = variable_item_list_get_selected_item_index(app->settings);
-            show_settings(app);
+            show_advanced(app);
             variable_item_list_set_selected_item(app->settings, selected);
         }
         return true;
@@ -865,6 +897,17 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventProfiles: show_profiles(app); break;
     case EventHistory: show_history(app); break;
     case EventSettings: show_settings(app); break;
+    case EventAdvanced: show_advanced(app); break;
+    case EventManualScan: start_scan_mode(app, true, app->scanner_settings.mode); break;
+    case EventResetLearning:
+        app->page = PageConfirmLearning;
+        widget_reset(app->widget);
+        widget_add_string_multiline_element(app->widget, 64, 7, AlignCenter, AlignTop, FontSecondary,
+            "Reset learned scan order?\nProfiles and history stay.\nCorrupt preferences will\nbe replaced if saved.");
+        widget_add_button_element(app->widget, GuiButtonTypeLeft, "Cancel", button_callback, app);
+        widget_add_button_element(app->widget, GuiButtonTypeRight, "Reset", button_callback, app);
+        view_dispatcher_switch_to_view(app->dispatcher, ViewWidget);
+        break;
     case EventResultBack: back_callback(app); break;
     case EventActions: show_actions(app); break;
     case EventDetails: show_details(app, app->page); break;
@@ -908,6 +951,14 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventDelete: show_confirm(app, true); break;
     case EventClear: show_confirm(app, false); break;
     case EventConfirm: {
+        if(app->page == PageConfirmLearning) {
+            pet_learning_init(&app->learning);
+            app->learning_locked = false;
+            bool ok = save_learning(app);
+            show_message(app, ok ? "Learned order reset.\nProfiles and history unchanged." :
+                "Order reset in RAM only.\nSD save failed; old preferences may return on restart.", PageAdvanced);
+            break;
+        }
         bool deleting_profile = app->page == PageConfirmDelete;
         PetDatabase* candidate = malloc(sizeof(PetDatabase));
         memcpy(candidate, app->db, sizeof(PetDatabase));
@@ -924,7 +975,7 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nHold still at least 3 seconds at each location. Start around shoulders/neck. Reposition slowly.\nFirmware compatibility is the default. Native read-only modes request 134200 or 125000 Hz; automatic starts at 134200 and fully stops/restarts at each dwell. Select native explicitly in Settings. No automatic fallback. Native hardware validation remains pending.\n125kHz antenna vs 134.2kHz chips: range may be very short. A failed read does not prove no chip.\n\nContinuous off: 30-second attempt. Auto resume: 3-second result then scan. Duplicate suppression compares the last chip ID, ignoring changing temperature/extra fields. Manual restart allows a fresh detection.\n\nProfiles: 48 maximum. History: latest 128 saved scans, oldest rolls off. Disabling auto-save keeps detections unsaved until Save.\n\nRTC dates use device clock. Set it correctly; unknown dates stay unknown.\n\n%s\n%s\n\nCorrupt file: back up pets.bin/pets.bak, then remove the unreadable file using a computer before restarting. Scanner settings are separate scanner.cfg/scanner.bak; corrupt scanner settings use firmware defaults and remain preserved. No corrupt file is overwritten automatically.",
+            "FDX-B only. No FDX-A/HDX.\nSelect Scan Pet for Auto Detect. Hold still at least 3 seconds at each location. Move slowly between stops.\nAuto starts with the firmware 125kHz reader until validated successes teach another order. It tries native 134200Hz if no read. Manual controls are in Advanced. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;
@@ -951,6 +1002,7 @@ static void tick_callback(void* context) {
             app->detection_saved = false;
             app->detection_recorded = false;
             pet_tag_parse(&app->tag, raw, sizeof(raw));
+            learn_detection(app, raw);
             FuriString* rendered = furi_string_alloc();
             protocol_dict_render_data(app->dict, rendered, 0);
             const char* temp = strstr(furi_string_get_cstr(rendered), "Temperature: ");
@@ -982,7 +1034,7 @@ static void tick_callback(void* context) {
             stop_worker(app);
             pet_scan_cancel(&app->scan);
             char error[224];
-            snprintf(error, sizeof(error), "Scanner error: %s\nNo fallback was used. Select Firmware in Settings for compatibility mode.",
+            snprintf(error, sizeof(error), "Scanner error: %s\nNo hidden fallback. Use Advanced for a manual firmware compatibility test.",
                 app->scanner_status.error);
             show_message(app, error, PageHome);
             return;
@@ -1047,7 +1099,7 @@ int32_t pet_chip_reader_app(void* argument) {
     view_dispatcher_add_view(app->dispatcher, ViewInput, text_input_get_view(app->input));
     view_dispatcher_add_view(app->dispatcher, ViewText, text_box_get_view(app->text));
     view_dispatcher_attach_to_gui(app->dispatcher, app->gui, ViewDispatcherTypeFullscreen);
-    load_database(app); load_scanner_settings(app); show_home(app);
+    load_database(app); load_scanner_settings(app); load_learning(app); show_home(app);
     view_dispatcher_run(app->dispatcher);
     pet_scan_cancel(&app->scan); stop_worker(app);
     for(unsigned i = 0; i < ViewCount; ++i) view_dispatcher_remove_view(app->dispatcher, i);

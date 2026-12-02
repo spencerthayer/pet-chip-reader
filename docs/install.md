@@ -5,13 +5,13 @@
 1. Check the firmware under Flipper Settings > System > About. The distributed artifact targets **Momentum mntm-012, f7, API 87.1**. Do not install it on a different major API and override the loader's warnings.
 2. Download `pet_chip_reader.fap`, `build-manifest.json` and `SHA256SUMS` from the same release, or use this repository's `dist/` files. Verify `shasum -a 256 pet_chip_reader.fap` matches `SHA256SUMS`. On Linux, `sha256sum` is equivalent.
 3. In qFlipper's file manager, copy the FAP to the SD card at `/ext/apps/Tools/pet_chip_reader.fap`. An SD-card reader can copy it to `apps/Tools/pet_chip_reader.fap` instead. Create the directory if needed.
-4. Open Apps > Tools > Pet Chip Reader. An app installation does not update firmware. Follow Momentum's own installation instructions separately if changing firmware.
+4. Open Apps > Tools > Pet Chip. An app installation does not update firmware. Follow Momentum's instructions separately if changing firmware.
 
 Back up the app's SD data before firmware changes, deleting the app's data directory or replacing the microSD card. Names, notes and chip IDs are local personal data. Exports are plaintext and should be shared only with permission.
 
 ## Momentum main-menu shortcut
 
-Open **Momentum > Interface > Mainmenu > Add Item > External App**, select **Tools > Pet Chip Reader**, then back out to save. This adds a shortcut alongside Apps, Sub-GHz and RFID without moving the FAP or modifying firmware. Existing menu items remain in place. Firmware-only/official menu customization may differ.
+Open **Momentum > Interface > Mainmenu > Add Item > External App**, select **Tools > Pet Chip**, then back out to save. This adds a shortcut alongside Apps, Sub-GHz and RFID without moving the FAP or modifying firmware. Existing menu items remain. Official menu customization may differ.
 
 Momentum stores this customization in `/int/.mainmenu_apps.txt`; use its UI rather than replacing the file with a guessed list of defaults. Keep the FAP at `/ext/apps/Tools/pet_chip_reader.fap` so subsequent updates preserve the shortcut.
 
@@ -52,8 +52,10 @@ No release or tag is created by the local build script. Workflow execution and G
 | Python cannot create a virtual environment | Install the platform's Python `venv` package, or use a Python distribution containing it. |
 | App not listed | Confirm `.fap` suffix, SD path and that the copy completed. Reopen the Apps browser. |
 | No chip detected | Hold still for three seconds per position and move slowly. Try a known reference chip. Short RF range and unsupported chip types are expected limits; obtain a veterinary scan if needed. |
-| Native mode unavailable, clock unsupported or RFID peripheral busy | Stop the attempt and select Firmware Compatibility in Settings. Do not bypass the error or run another RFID/iButton/NFC operation concurrently. No automatic fallback claims 134.2 kHz while generating 125 kHz. |
-| Native scan reads less reliably | Compare Firmware Compatibility and Standard Native first using a loose reference transponder. Only then compare FDX-B Native. Export diagnostics and follow the controlled hardware procedure. No range increase is promised. |
+| Native mode unavailable, clock unsupported or RFID peripheral busy | Stop the attempt. Use Advanced > Scan strategy > Firmware125 > Run selected strategy. Do not bypass errors or run another RFID/iButton/NFC operation concurrently. |
+|125kHz reads but134.2kHz fails | First compare firmware125 against native125. Export diagnostics for each; then compare native134.2 using the controlled hardware procedure. Unleashed also changes acquisition/decoding, so copying its carrier alone does not reproduce its receive pipeline. Antenna tuning is not an established cause. |
 | Scope does not show exactly 134200 Hz | The pinned HAL quantizes to approximately 134453.78 Hz at a 64 MHz clock. Distinguish requested, calculated and measured values; see carrier documentation. |
 | Save/export fails or database is corrupt | Keep scanning if needed; do not assume the result is saved. Back up app data before recovery. See the data safeguards in [architecture](architecture.md). |
 | Chip number does not identify an owner | The app does not contain registry data. Use Lookup's static AAHA page on a phone or computer and enter the chip number there. |
+| Auto keeps starting with an unwanted configuration | Advanced > Reset learned preferences (confirmation required). Profiles/history remain. Scan Pet starts firmware125 when cold; every unsuccessful dwell still explores another carrier. |
+| Corrupt learning.bin | The file is preserved and learning uses RAM defaults. Back up app data, then use the confirmed learning reset. Failed SD writes are not reported as saved. |

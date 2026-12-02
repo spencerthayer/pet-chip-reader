@@ -94,14 +94,14 @@ static void test_storage(const char* directory) {
 static void test_scanner_settings(void) {
     PetScannerSettings settings, decoded;
     pet_scanner_settings_init(&settings);
-    assert(settings.mode == 0 && settings.dwell_seconds == 5 && !settings.diagnostics);
+    assert(settings.mode == 4 && settings.dwell_seconds == 5 && !settings.diagnostics);
     uint8_t bytes[PET_SCANNER_STORE_SIZE], bad[PET_SCANNER_STORE_SIZE];
     assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
     assert(pet_scanner_settings_decode(&decoded, bytes, sizeof(bytes)));
-    assert(decoded.mode == 0 && decoded.dwell_seconds == 5 && !decoded.diagnostics);
+    assert(decoded.mode == 4 && decoded.dwell_seconds == 5 && !decoded.diagnostics);
     assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes) - 1));
     const uint8_t dwells[] = {5, 10, 15};
-    for(unsigned mode = 0; mode < 4; ++mode) {
+    for(unsigned mode = 0; mode <= 4; ++mode) {
         for(unsigned dwell = 0; dwell < sizeof(dwells); ++dwell) {
             settings = (PetScannerSettings){mode, dwells[dwell], true};
             assert(pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)) == sizeof(bytes));
@@ -117,7 +117,7 @@ static void test_scanner_settings(void) {
         assert(!pet_scanner_settings_decode(&decoded, bad, sizeof(bad)));
     }
     const unsigned invalid_offsets[] = {12, 13, 14, 15};
-    const uint8_t invalid_values[] = {4, 2, 2, 1};
+    const uint8_t invalid_values[] = {5, 2, 2, 1};
     for(unsigned i = 0; i < 4; ++i) {
         memcpy(bad, bytes, sizeof(bytes));
         bad[invalid_offsets[i]] = invalid_values[i];
@@ -126,10 +126,21 @@ static void test_scanner_settings(void) {
         assert(!pet_scanner_settings_decode(&decoded, bad, sizeof(bad)));
         assert(decoded.mode == settings.mode && decoded.dwell_seconds == settings.dwell_seconds);
     }
-    settings.mode = 4;
+    settings.mode = 5;
     assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)));
     settings.mode = 0; settings.dwell_seconds = 2;
     assert(!pet_scanner_settings_encode(&settings, bytes, sizeof(bytes)));
+
+    /* Previously written PSC1 values retain their manual/legacy modes. */
+    uint8_t legacy_scanner[16] = {'P','S','C','1',16,0,0,0,0,0,0,0,0,10,1,0};
+    for(uint8_t mode = 0; mode < 4; ++mode) {
+        legacy_scanner[12] = mode;
+        repair_crc(legacy_scanner, sizeof(legacy_scanner));
+        assert(pet_scanner_settings_decode(&decoded, legacy_scanner, sizeof(legacy_scanner)));
+        assert(decoded.mode == mode && decoded.dwell_seconds == 10 && decoded.diagnostics);
+        assert(pet_scanner_settings_encode(&decoded, bytes, sizeof(bytes)) == sizeof(bytes));
+        assert(!memcmp(bytes, legacy_scanner, sizeof(bytes)));
+    }
 
     /* Literal legacy PET1 header: new scanner options never enter pets.bin. */
     uint8_t legacy[24] = {'P','E','T','1',24,0,0,0,0,0,0,0,0xed,3};
@@ -146,10 +157,98 @@ static void test_scanner_settings(void) {
     free(db);
 }
 
+static void test_learning(void) {
+    PetLearning learning, decoded;
+    uint8_t raw[PET_RAW_SIZE];
+    make_tag(raw, 985, 123);
+    pet_learning_init(&learning); /* Missing file takes the same cold-start path. */
+    assert(learning.count == 0 && pet_learning_preferred(&learning) == 0);
+    uint8_t bytes[PET_LEARNING_STORE_MAX], bad[PET_LEARNING_STORE_MAX];
+    size_t size = pet_learning_encode(&learning, bytes, sizeof(bytes));
+    assert(size == 16 && pet_learning_decode(&decoded, bytes, size));
+    assert(decoded.count == 0 && pet_learning_preferred(&decoded) == 0);
+    assert(!pet_learning_decode(&decoded, NULL, 0));
+    assert(pet_learning_record(&learning, raw, 1, 134200, 900, 100, "mntm-012"));
+    assert(pet_learning_preferred(&learning) == 1);
+    assert(pet_learning_record(&learning, raw, 0, 125000, 2000, 101, "mntm-012"));
+    assert(pet_learning_preferred(&learning) == 0); /* Tie favors firmware, not speed. */
+    assert(pet_learning_record(&learning, raw, 2, 125000, 100, 102, "mntm-012"));
+    assert(pet_learning_preferred(&learning) == 0);
+    assert(pet_learning_record(&learning, raw, 1, 134200, 800, 103, "mntm-012"));
+    assert(pet_learning_preferred(&learning) == 1);
+    size = pet_learning_encode(&learning, bytes, sizeof(bytes));
+    assert(size && pet_learning_decode(&decoded, bytes, size));
+    assert(pet_learning_preferred(&decoded) == 1 && decoded.count == 4);
+    for(unsigned i = 0; i < learning.count; ++i) {
+        const PetLearningRecord* a = &learning.records[i];
+        const PetLearningRecord* b = &decoded.records[i];
+        assert(!memcmp(a->raw, b->raw, PET_RAW_SIZE));
+        assert(a->mode == b->mode && a->requested_hz == b->requested_hz);
+        assert(a->time_to_detection_ms == b->time_to_detection_ms && a->timestamp == b->timestamp);
+        assert(!strcmp(a->firmware, b->firmware));
+    }
+    assert(!pet_learning_encode(&learning, bytes, size - 1));
+    for(size_t length = 0; length < size; ++length)
+        assert(!pet_learning_decode(&decoded, bytes, length));
+    assert(!pet_learning_decode(&decoded, bytes, size + 1));
+    for(size_t offset = 0; offset < size; ++offset) {
+        memcpy(bad, bytes, size); bad[offset] ^= 1;
+        assert(!pet_learning_decode(&decoded, bad, size));
+        assert(decoded.count == 4 && pet_learning_preferred(&decoded) == 1);
+    }
+    /* Reject semantically invalid metadata even with a repaired checksum. */
+    const unsigned offsets[] = {12, 13, 14, 15, 16 + PET_RAW_SIZE, 16 + PET_RAW_SIZE + 1};
+    const uint8_t values[] = {PET_LEARNING_MAX + 1, 1, 1, 1, 3, 0};
+    for(unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
+        memcpy(bad, bytes, size); bad[offsets[i]] = values[i]; repair_crc(bad, size);
+        assert(!pet_learning_decode(&decoded, bad, size));
+    }
+    memcpy(bad, bytes, size); --bad[12]; repair_crc(bad, size);
+    assert(!pet_learning_decode(&decoded, bad, size));
+    memcpy(bad, bytes, size); memset(bad + 16 + PET_RAW_SIZE + 13, 'x', PET_LEARNING_FIRMWARE_SIZE);
+    repair_crc(bad, size); assert(!pet_learning_decode(&decoded, bad, size));
+    memcpy(bad, bytes, size); bad[16 + PET_RAW_SIZE + 13] = 0;
+    repair_crc(bad, size); assert(!pet_learning_decode(&decoded, bad, size));
+    assert(!pet_learning_record(&learning, raw, 3, 125000, 1, 1, "mntm-012"));
+    assert(!pet_learning_record(&learning, raw, 0, 134200, 1, 1, "mntm-012"));
+    assert(!pet_learning_record(&learning, raw, 1, 125000, 1, 1, "mntm-012"));
+    assert(!pet_learning_record(&learning, raw, 2, 134200, 1, 1, "mntm-012"));
+    assert(!pet_learning_record(&learning, raw, 0, 125000, 1, 1, ""));
+    assert(!pet_learning_record(&learning, raw, 0, 125000, 1, 1, NULL));
+    char firmware[PET_LEARNING_FIRMWARE_SIZE + 1];
+    memset(firmware, 'v', sizeof(firmware)); firmware[sizeof(firmware) - 1] = 0;
+    assert(!pet_learning_record(&learning, raw, 0, 125000, 1, 1, firmware));
+    assert(learning.count == 4 && pet_learning_preferred(&learning) == 1);
+    pet_learning_init(&learning);
+    assert(learning.count == 0 && pet_learning_preferred(&learning) == 0);
+    firmware[PET_LEARNING_FIRMWARE_SIZE - 1] = 0;
+    assert(pet_learning_record(&learning, raw, 0, 125000, UINT32_MAX, 0, firmware));
+    for(unsigned i = 0; i < PET_LEARNING_MAX; ++i) {
+        make_tag(raw, 840, i);
+        assert(pet_learning_record(&learning, raw, 2, 125000, i, i + 1, "other-firmware"));
+    }
+    assert(learning.count == PET_LEARNING_MAX && pet_learning_preferred(&learning) == 2);
+    assert(learning.records[0].timestamp == 1 && learning.records[15].timestamp == 16);
+    assert(!strcmp(learning.records[0].firmware, "other-firmware"));
+    size = pet_learning_encode(&learning, bytes, sizeof(bytes));
+    assert(size == PET_LEARNING_STORE_MAX && pet_learning_decode(&decoded, bytes, size));
+    assert(decoded.count == PET_LEARNING_MAX && pet_learning_preferred(&decoded) == 2);
+    decoded.records[0].mode = 3;
+    assert(!pet_learning_encode(&decoded, bad, sizeof(bad)));
+    pet_learning_init(&learning);
+    assert(pet_learning_record(&learning, raw, 2, 125000, 1, 1, "mntm-012"));
+    assert(pet_learning_record(&learning, raw, 1, 134200, 999, 2, "mntm-012"));
+    assert(pet_learning_preferred(&learning) == 1); /* Deterministic tie without firmware votes. */
+    pet_learning_init(&learning);
+    assert(!pet_learning_decode(&learning, bad, 0));
+    assert(learning.count == 0 && pet_learning_preferred(&learning) == 0);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     uint8_t raw[PET_RAW_SIZE]; PetTag tag;
     test_scanner_settings();
+    test_learning();
     make_tag(raw, 0, 0);
     assert(pet_tag_parse(&tag, raw, sizeof(raw)));
     assert(!strcmp(tag.id, "000000000000000") && tag.animal);

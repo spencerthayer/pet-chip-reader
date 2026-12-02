@@ -6,8 +6,8 @@ App(
     requires=["gui", "storage", "notification"],
     stack_size=4096,
     fap_category="Tools",
-    fap_version="1.1",
-    fap_description="FDX-B reader with native carrier control and local pet profiles",
+    fap_version="1.2",
+    fap_description="Adaptive offline FDX-B reader with local pet profiles",
     fap_author="Pet Chip Reader contributors",
     sources=["src/*.c", "src/rfid/*.c"],
 )

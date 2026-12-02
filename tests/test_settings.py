@@ -23,8 +23,8 @@ def run():
         return source[match.start():end]
 
     callbacks = "\n".join(function(name) for name in (
-        "setting_changed", "settings_enter", "show_settings", "find_fdxb_protocol",
-        "stop_scan_led", "update_signal_feedback", "update_scan_led", "stop_worker", "notify_result",
+        "setting_changed", "settings_enter", "show_settings", "show_advanced", "find_fdxb_protocol",
+        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result",
         "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
     tone = "\n".join(re.findall(r"static const Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
@@ -36,21 +36,21 @@ def run():
 #include <stdio.h>
 enum { LFRFIDFeatureASK = 1 };
 typedef struct { const char* name; size_t data_size; unsigned validate_count, features; } ProtocolBase;
-enum {ScannerBackend, ScannerCarrier, ScannerAutomatic, ScannerDwell, ScannerDiagnostics, ScannerSettingCount};
-enum {PetScannerFirmware, PetScannerNativeFDXB, PetScannerNativeStandard, PetScannerAutomatic};
-enum {PageSettings, ViewSettings, EventSettingBase=400, EventScannerSettingBase=500,
-      EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear};
+enum {ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount};
+enum {PetScannerFirmware, PetScannerNativeFDXB, PetScannerNativeStandard, PetScannerAutomatic, PetScannerAutoDetect};
+enum {PageSettings, PageAdvanced, ViewSettings, EventSettingBase=400, EventScannerSettingBase=500,
+      EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear, EventAdvanced, EventManualScan, EventResetLearning};
+#define COUNT_OF(x) (sizeof(x)/sizeof((x)[0]))
 enum {NotificationMessageTypeSoundOn=1, NotificationMessageTypeSoundOff, NotificationMessageTypeVibro, NotificationMessageTypeDelay};
 typedef struct { int type; union { struct { float frequency,volume; } sound; struct { unsigned length; } delay; } data; } NotificationMessage;
 typedef const NotificationMessage* NotificationSequence[16];
 static const NotificationMessage message_note_c5={.type=1}, message_note_e5={.type=1}, message_note_g5={.type=1},
-    message_delay_100={.type=4,.data.delay.length=100}, message_delay_25={.type=4,.data.delay.length=25},
+    message_delay_100={.type=4,.data.delay.length=100},
     message_delay_250={.type=4,.data.delay.length=250}, message_sound_off={.type=2},
     message_vibro_on={.type=3}, message_vibro_off={.type=3};
 static const NotificationSequence sequence_blink_start_blue={0}, sequence_blink_start_yellow={0},
     sequence_blink_stop={0}, sequence_blink_green_100={0};
 static uint32_t test_now;
-static uint32_t now_ms(void) { return test_now; }
 enum {PetScannerIdle,PetScannerStarting,PetScannerReading,PetScannerSwitching,PetScannerDetected,
       PetScannerTimedOut,PetScannerStopped,PetScannerError};
 typedef struct {
@@ -77,7 +77,7 @@ static void pet_scanner_stop(PetScanner* worker) {
 }
 typedef struct VariableItem VariableItem;
 struct VariableItem { uint8_t value, count; void* context; void (*changed)(VariableItem*); const char* text; };
-typedef struct { VariableItem* items; unsigned count; void (*enter)(void*,uint32_t); void* context; } VariableItemList;
+typedef struct { VariableItem* items; unsigned count, selected; void (*enter)(void*,uint32_t); void* context; } VariableItemList;
 typedef struct { char text[128]; } FuriString;
 static FuriString* furi_string_alloc(void) { return calloc(1,sizeof(FuriString)); }
 static void furi_string_free(FuriString* string) { free(string); }
@@ -111,6 +111,7 @@ static void variable_item_set_current_value_index(VariableItem* item,uint8_t val
 static void variable_item_set_current_value_text(VariableItem* item,const char* text) { item->text=text; }
 static void variable_item_list_reset(VariableItemList* list) { free(list->items); list->items=NULL; list->count=0; }
 static VariableItem* variable_item_list_get(VariableItemList* list,uint8_t i) { assert(i<list->count); return &list->items[i]; }
+static void variable_item_list_set_selected_item(VariableItemList* list,uint8_t i) { assert(i<list->count); list->selected=i; }
 static VariableItem* variable_item_list_add(VariableItemList* list,const char* label,uint8_t count,void (*changed)(VariableItem*),void* context) {
     (void)label;
     /* Always relocate while the previous allocation is live, as array growth can. */
@@ -136,10 +137,10 @@ int main(void) {
     VariableItemList list={0}; PetApp app={.settings=&list,.db=db};
     pet_scanner_settings_init(&app.scanner_settings);
     for(unsigned rebuild=0;rebuild<4;++rebuild) {
-        show_settings(&app);
-        for(unsigned i=0;i<PET_SETTINGS_COUNT+ScannerSettingCount;++i) {
+        list.selected=12; show_settings(&app); assert(list.selected==0);
+        for(unsigned i=0;i<PET_SETTINGS_COUNT;++i) {
             VariableItem* item=variable_item_list_get(&list,i);
-            uint32_t expected=i<PET_SETTINGS_COUNT ? EventSettingBase+i : EventScannerSettingBase+i-PET_SETTINGS_COUNT;
+            uint32_t expected=EventSettingBase+i;
             for(unsigned value=0;value<item->count;++value) {
                 variable_item_set_current_value_index(item,value); app.event=0; item->changed(item);
                 assert(app.event==expected);
@@ -148,8 +149,24 @@ int main(void) {
             uint8_t previous=item->value; app.event=0; list.enter(list.context,i);
             assert(item->value==(previous+1)%item->count && app.event==expected);
         }
-        const uint32_t actions[]={EventDiagnostics,EventDiagnosticExport,EventExport,EventClear};
-        for(unsigned i=0;i<4;++i) { app.event=0; list.enter(list.context,PET_SETTINGS_COUNT+ScannerSettingCount+i); assert(app.event==actions[i]); }
+        const uint32_t actions[]={EventAdvanced,EventExport,EventClear};
+        for(unsigned i=0;i<3;++i) { app.event=0; list.enter(list.context,PET_SETTINGS_COUNT+i); assert(app.event==actions[i]); }
+        for(unsigned mode=0;mode<=4;++mode) {
+            list.selected=10; app.scanner_settings.mode=mode; show_advanced(&app);
+            assert(list.selected==0 && list.selected<list.count); /* Reset doesn't reset SDK viewport. */
+            for(unsigned i=0;i<ScannerSettingCount;++i) {
+                VariableItem* item=variable_item_list_get(&list,i);
+                uint32_t expected=EventScannerSettingBase+i;
+                for(unsigned value=0;value<item->count;++value) {
+                    variable_item_set_current_value_index(item,value); app.event=0; item->changed(item);
+                    assert(app.event==expected);
+                }
+                uint8_t previous=item->value; app.event=0; list.enter(list.context,i);
+                assert(item->value==(previous+1)%item->count && app.event==expected);
+            }
+            const uint32_t advanced[]={EventManualScan,EventDiagnostics,EventDiagnosticExport,EventResetLearning};
+            for(unsigned i=0;i<4;++i) { app.event=0; list.enter(list.context,ScannerSettingCount+i); assert(app.event==advanced[i]); }
+        }
     }
     PetScanner worker={.status={.state=PetScannerReading,.requested_hz=134200}};
     app.worker=&worker; notification_worker=&worker; app.scanner_status=worker.status;
@@ -211,33 +228,16 @@ int main(void) {
     before=notification_count; notify_result(&app);
     assert(notification_count==before+1 && notifications[before]==&sequence_blink_green_100);
     notification_count=0;
-    app.signal_feedback_active=false; app.signal_feedback_sent=false;
     db->settings[PetLed]=false; db->settings[PetSound]=true; db->settings[PetVibration]=true;
     app.scanner_status=(PetScannerStatus){.state=PetScannerReading,.signal_sensed=true};
     test_now=UINT32_MAX-999u; update_scan_led(&app);
-    assert(notification_count==2 && notifications[0]==&signal_tone && notifications[1]==&signal_haptic);
-    for(unsigned i=0;i<10;++i) update_scan_led(&app);
-    assert(notification_count==2); /* No repeated beep for a sustained signal. */
-    app.scanner_status.signal_sensed=false; update_scan_led(&app);
-    test_now+=1000u; app.scanner_status.signal_sensed=true; update_scan_led(&app);
-    assert(notification_count==2); /* Chatter suppressed across tick wrap. */
-    app.scanner_status.signal_sensed=false; update_scan_led(&app);
-    test_now+=1000u; app.scanner_status.frame_sensed=true; update_scan_led(&app);
-    assert(notification_count==4);
-    app.scanner_status.frame_sensed=false; update_scan_led(&app);
-    test_now+=2000u; db->settings[PetSound]=false;
-    app.scanner_status.signal_sensed=true; update_scan_led(&app);
-    assert(notification_count==5 && notifications[4]==&signal_haptic);
-    app.scanner_status.signal_sensed=false; update_scan_led(&app);
-    test_now+=2000u; db->settings[PetVibration]=false; db->settings[PetSound]=true;
-    app.scanner_status.signal_sensed=true; update_scan_led(&app);
-    assert(notification_count==6 && notifications[5]==&signal_tone);
+    app.scanner_status.frame_sensed=true;
+    for(unsigned i=0;i<20;++i) { test_now+=1000; update_scan_led(&app); }
+    assert(notification_count==0); /* Raw noise and single valid frames never beep or vibrate. */
     notification_count=0; db->settings[PetVibration]=true; db->settings[PetLed]=true;
     notify_result(&app);
     assert(notification_count==3 && notifications[0]==&result_haptic &&
            notifications[1]==&sequence_blink_green_100 && notifications[2]==&result_tone);
-    assert(signal_hum.data.sound.frequency<200 && signal_hum.data.sound.volume<=.15f);
-    assert(signal_tone[2]==&message_sound_off && signal_haptic[2]==&message_vibro_off);
     assert(result_haptic[1]->data.delay.length==250 && result_haptic[2]==&message_vibro_off);
     assert(result_tone[0]==&message_note_c5 && result_tone[2]==&message_note_e5 &&
            result_tone[4]==&message_note_g5 && result_tone[6]==&message_sound_off && !result_tone[7]);
@@ -272,7 +272,7 @@ int main(void) {
     assert(app.read_diagnostics_saved && diagnostic_writes[0]==latest_writes);
     puts("diagnostics: terminal persistence, opt-out, successful-read retention, empty-export protection and write retry passed");
     variable_item_list_reset(&list); free(db);
-    puts("settings: toggles, cycling, actions, relocated lists; scan LEDs: settings gate, signal/frame priority, transitions, cleanup and bounded success passed");
+    puts("settings: normal/advanced toggles and relocated lists; feedback: noise stays silent, validated notifications and LED cleanup passed");
 }
 '''
     with tempfile.TemporaryDirectory(prefix="pet-settings-") as directory:

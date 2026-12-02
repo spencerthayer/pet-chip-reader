@@ -5,10 +5,11 @@
 #include <toolbox/protocols/protocol_dict.h>
 
 typedef enum {
-    PetScannerFirmware,
-    PetScannerNativeFDXB,
-    PetScannerNativeStandard,
-    PetScannerAutomatic,
+    PetScannerFirmware = 0,
+    PetScannerNativeFDXB = 1,
+    PetScannerNativeStandard = 2,
+    PetScannerAutomatic = 3,
+    PetScannerAutoDetect = 4,
 } PetScannerMode;
 
 typedef struct {
@@ -16,6 +17,7 @@ typedef struct {
     uint32_t dwell_ms;
     uint32_t timeout_ms; /* Zero means scan until a result or explicit stop. */
     bool diagnostics;
+    PetScannerMode preferred_mode; /* AutoDetect only: firmware125/native134/native125. */
 } PetScannerConfig;
 
 typedef enum {
@@ -29,8 +31,23 @@ typedef enum {
     PetScannerError,
 } PetScannerState;
 
+/* Indexed by concrete mode 0..2. Duration includes startup and teardown.
+ * Native counts capture callbacks, validated decoder frames and matching repeats.
+ * Firmware exports only first-frame SenseCardStart, not every decoded frame.
+ * Firmware acquisition_events/decoded_matches are unavailable and remain zero.
+ * Neither backend exports partial-frame, CRC-failure, RSSI or field-strength data. */
+typedef struct {
+    uint32_t duration_ms;
+    uint32_t acquisition_events;
+    uint32_t decoder_events;
+    uint32_t attempts;
+    uint32_t decoded_matches;
+} PetScannerConfigurationStats;
+
 typedef struct {
     PetScannerMode mode;
+    PetScannerMode active_mode; /* Concrete 0..2; retained after successful cleanup. */
+    PetScannerConfigurationStats configurations[3];
     uint32_t requested_hz;
     double calculated_hz; /* Pinned HAL calculation, not a physical measurement. */
     uint32_t timer_clock_hz;
