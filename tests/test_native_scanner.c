@@ -34,7 +34,8 @@ enum {StageEntry = 1, StageCarrier, StageStabilize, StageDecoder, StageCapture, 
       StageFirmwareAlloc, StageFirmwareStarted, StageFirmwareRead, StageDrop};
 enum {ScenarioQuiet, ScenarioFrames, ScenarioChanged, ScenarioOverflow, ScenarioNoise,
       ScenarioReal, ScenarioBadCRC, ScenarioBadControl, ScenarioSignal, ScenarioFirstFrame,
-      ScenarioFirmwareFeedback, ScenarioFrameRecovery};
+      ScenarioFirmwareFeedback, ScenarioFrameRecovery, ScenarioHoldFrames,
+      ScenarioHoldSignal, ScenarioHoldLost, ScenarioHoldFrameLost};
 static atomic_uint ticks;
 static atomic_int capture_starts, carrier_starts, firmware_reads, stage_seen, join_started;
 static atomic_bool tim1, tim2;
@@ -53,6 +54,7 @@ static uint32_t generated, initial_overflow_frames;
 static char lifecycle[128];
 static size_t lifecycle_size;
 static float frequencies[16];
+static uint32_t carrier_times[16], hold_epoch, next_hold_ms;
 static FuriHalRfidReadCaptureCallback capture_cb;
 static void* capture_context;
 static LFRFIDWorkerReadCallback firmware_cb;
@@ -90,6 +92,26 @@ static void generate(void) {
     if(!capture_cb) return;
     stage(StageReading);
     switch(scenario) {
+    case ScenarioHoldFrames:
+    case ScenarioHoldFrameLost: {
+        uint32_t elapsed = atomic_load(&ticks) - hold_epoch;
+        if(pause_first_frame && generated == 1 && elapsed >= 5500) {
+            pause_first_frame = false; feedback_checkpoint();
+        }
+        unsigned limit = scenario == ScenarioHoldFrames ? 4 : 3;
+        if(carrier_starts == 1 && generated < limit && elapsed >= 4900u + generated * 1200u) {
+            pair(128, 256); generated++;
+        }
+        break;
+    }
+    case ScenarioHoldSignal:
+    case ScenarioHoldLost:
+        if(carrier_starts == 1 && (uint32_t)(atomic_load(&ticks) - hold_epoch) >= next_hold_ms &&
+           (scenario == ScenarioHoldSignal || !generated)) {
+            for(unsigned i = 0; i < 64; ++i) pair(128, 256);
+            next_hold_ms += 100; generated++;
+        }
+        break;
     case ScenarioFrames:
     case ScenarioChanged:
     case ScenarioFirstFrame:
@@ -249,6 +271,7 @@ void furi_hal_rfid_tim_read_start(float hz, float duty) {
     assert(!tim1 && !tim2 && duty == 0.5f);
     int index = atomic_fetch_add(&carrier_starts, 1);
     assert(index < (int)COUNT_OF(frequencies)); frequencies[index] = hz;
+    carrier_times[index] = atomic_load(&ticks);
     tim1 = true; record('A'); stage(StageCarrier);
 }
 void furi_hal_rfid_tim_read_stop(void) {
@@ -295,7 +318,8 @@ ProtocolId protocol_dict_decoders_feed_by_id(ProtocolDict* dict, size_t protocol
         return PROTOCOL_NO;
     }
 #endif
-    if(scenario == ScenarioSignal) return PROTOCOL_NO;
+    if(scenario == ScenarioSignal || scenario == ScenarioHoldSignal || scenario == ScenarioHoldLost)
+        return PROTOCOL_NO;
     assert(duration == 128);
     if(level) return PROTOCOL_NO;
     dict->frames++;
@@ -333,6 +357,7 @@ static void reset(void) {
     initial_overflow_frames = 0; lifecycle_size = 0; lifecycle[0] = 0;
     firmware_cb = NULL; firmware_context = NULL; SystemCoreClock = 64000000;
     feedback_step = feedback_ack = 0; pause_first_frame = false;
+    hold_epoch = 0; next_hold_ms = 4900;
 }
 static PetScannerStatus await_terminal(PetScanner* scanner) {
     PetScannerStatus status;
@@ -456,6 +481,42 @@ static void test_policy_and_results(void) {
     s = await_terminal(scanner); assert(s.state == PetScannerTimedOut && s.scan_duration_ms >= 950);
     assert(carrier_starts == 1); pet_scanner_free(scanner);
 }
+static void test_carrier_hold(void) {
+    const int cases[] = {ScenarioHoldFrames, ScenarioHoldSignal, ScenarioHoldLost, ScenarioHoldFrameLost};
+    for(unsigned wrap = 0; wrap < 2; ++wrap) {
+        for(unsigned i = 0; i < COUNT_OF(cases); ++i) {
+            reset(); scenario = cases[i];
+            if(wrap) { hold_epoch = UINT32_MAX - 5000u; atomic_store(&ticks, hold_epoch); }
+            ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+            PetScannerConfig cfg = config(PetScannerAutomatic, 10000);
+            assert(pet_scanner_start(scanner, &cfg));
+            PetScannerStatus s = await_terminal(scanner);
+            if(scenario == ScenarioHoldFrames) {
+                assert(s.state == PetScannerDetected && s.decoder_events == 4 && s.validated_detections == 1);
+                assert(carrier_starts == 1 && s.frequency_switches == 0 && s.time_to_first_ms >= 8500);
+            } else {
+                assert(s.state == PetScannerTimedOut && !s.validated_detections && s.frequency_switches == 1);
+                uint32_t switched = carrier_times[1] - hold_epoch;
+                uint32_t expected = scenario == ScenarioHoldSignal ? 7900 :
+                                    scenario == ScenarioHoldLost ? 6400 : 9300;
+                assert(switched >= expected && switched < expected + 100);
+                assert(frequencies[0] == 134200 && frequencies[1] == 125000);
+            }
+            assert(s.cleanup_complete && !tim1 && !tim2);
+            pet_scanner_free(scanner);
+        }
+    }
+    reset(); scenario = ScenarioHoldFrameLost; pause_first_frame = true;
+    ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+    PetScannerConfig cfg = config(PetScannerAutomatic, 10000);
+    assert(pet_scanner_start(scanner, &cfg));
+    PetScannerStatus s = await_feedback(scanner, 1);
+    assert(s.state == PetScannerReading && s.decoder_events == 1 && !s.frequency_switches);
+    release_feedback(1); pet_scanner_stop(scanner); pet_scanner_get_status(scanner, &s);
+    assert(s.state == PetScannerStopped && s.cleanup_complete && !tim1 && !tim2);
+    pet_scanner_free(scanner);
+}
+
 static void test_noise_change_overflow(void) {
     int cases[] = {ScenarioNoise, ScenarioChanged, ScenarioOverflow};
     for(size_t i = 0; i < COUNT_OF(cases); i++) {
@@ -602,6 +663,7 @@ static void test_real_decoder(void) {
 int main(void) {
     test_config_and_faults(); test_policy_and_results(); test_noise_change_overflow();
     test_signal_feedback(); test_firmware_feedback();
+    test_carrier_hold();
     for(int stage_id = StageEntry; stage_id <= StageReading; stage_id++) cancel_at(stage_id, PetScannerNativeFDXB, 0);
     for(int stage_id = StageFirmwareAlloc; stage_id <= StageFirmwareRead; stage_id++) cancel_at(stage_id, PetScannerFirmware, 0);
     cancel_at(StageDrop, PetScannerAutomatic, 1);

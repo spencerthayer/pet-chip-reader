@@ -1,6 +1,6 @@
 App(
     appid="pet_chip_reader",
-    name="Pet Chip Reader",
+    name="Pet Chip",
     apptype=FlipperAppType.EXTERNAL,
     entry_point="pet_chip_reader_app",
     requires=["gui", "storage", "notification"],

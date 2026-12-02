@@ -13,6 +13,9 @@
 #define PET_STABILIZE_MS 450u
 #define PET_DROP_MS 50u
 #define PET_SIGNAL_PAIRS 64u
+#define PET_SIGNAL_GRACE_MS 1500u
+#define PET_SIGNAL_HOLD_MS 3000u
+#define PET_FRAME_HOLD_MS 2000u
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Capture needs lock-free word atomics");
 
@@ -49,6 +52,10 @@ struct PetScanner {
     uint64_t signal_pulse;
     uint64_t signal_period;
     uint32_t signal_pairs;
+    bool hold_signal_seen;
+    uint32_t signal_first_ms;
+    uint32_t signal_last_ms;
+    uint32_t frame_last_ms;
     uint8_t last_data[PET_FDXB_BYTES];
 };
 
@@ -120,6 +127,7 @@ static void reset_feedback(PetScanner* scanner) {
     scanner->signal_pulse = 0;
     scanner->signal_period = 0;
     scanner->signal_pairs = 0;
+    scanner->hold_signal_seen = false;
     lock(scanner);
     scanner->status.signal_sensed = false;
     scanner->status.frame_sensed = false;
@@ -234,6 +242,12 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
     scanner->signal_period += pair->period;
     if(++scanner->signal_pairs == PET_SIGNAL_PAIRS) {
         float ratio = (float)scanner->signal_pulse / (float)scanner->signal_period;
+        if(ratio > 0.2f && ratio < 0.8f) {
+            uint32_t now = now_ms();
+            if(!scanner->hold_signal_seen) scanner->signal_first_ms = now;
+            scanner->hold_signal_seen = true;
+            scanner->signal_last_ms = now;
+        }
         lock(scanner);
         scanner->status.signal_sensed = ratio > 0.2f && ratio < 0.8f;
         unlock(scanner);
@@ -253,6 +267,7 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
     lock(scanner);
     scanner->status.decoder_events++;
     scanner->status.frame_sensed = true;
+    scanner->frame_last_ms = now_ms();
     unlock(scanner);
     if(scanner->last_valid && memcmp(scanner->last_data, data, sizeof(data)) == 0) {
         scanner->matches++;
@@ -273,12 +288,33 @@ static bool native_run(PetScanner* scanner) {
     if(!native_start(scanner, hz)) return false;
     while(!interrupted(scanner)) {
         uint32_t overruns = atomic_load_explicit(&scanner->overruns, memory_order_acquire);
+        unsigned tail = atomic_load_explicit(&scanner->tail, memory_order_relaxed);
+        unsigned head = atomic_load_explicit(&scanner->head, memory_order_acquire);
+        bool had_pair = overruns == seen_overruns && tail != head;
+        /* Process pending reception before making a dwell-expiry decision. */
+        if(had_pair) {
+            PetCapture pair = scanner->capture[tail % PET_CAPTURE_CAPACITY];
+            atomic_store_explicit(&scanner->tail, tail + 1u, memory_order_release);
+            if(decode_pair(scanner, &pair) &&
+               atomic_load_explicit(&scanner->overruns, memory_order_acquire) == seen_overruns &&
+               !interrupted(scanner)) {
+                scanner->detected_ms = now_ms() - scanner->started_ms;
+                return true;
+            }
+        }
+        uint32_t now = now_ms();
+        bool signal_hold = scanner->hold_signal_seen &&
+                           (uint32_t)(now - scanner->signal_first_ms) < PET_SIGNAL_HOLD_MS &&
+                           (uint32_t)(now - scanner->signal_last_ms) < PET_SIGNAL_GRACE_MS;
+        bool frame_hold = scanner->last_valid &&
+                          (uint32_t)(now - scanner->frame_last_ms) < PET_FRAME_HOLD_MS;
         bool switch_due = scanner->config.mode == PetScannerAutomatic &&
-                          now_ms() - dwell_start >= scanner->config.dwell_ms;
+                          (uint32_t)(now - dwell_start) >= scanner->config.dwell_ms &&
+                          !signal_hold && !frame_hold;
         if(overruns != seen_overruns || switch_due) {
             set_state(scanner, PetScannerSwitching);
             native_stop(scanner);
-            /* Discard every queued/pending pair and previous validation matches. */
+            /* An overrun still requires a clean restart, never validation across lost data. */
             if(switch_due) {
                 hz = hz == 134200u ? 125000u : 134200u;
                 lock(scanner);
@@ -291,22 +327,7 @@ static bool native_run(PetScanner* scanner) {
             if(switch_due) dwell_start = now_ms() - PET_STABILIZE_MS;
             continue;
         }
-        unsigned tail = atomic_load_explicit(&scanner->tail, memory_order_relaxed);
-        unsigned head = atomic_load_explicit(&scanner->head, memory_order_acquire);
-        if(tail == head) {
-            furi_delay_ms(2);
-            continue;
-        }
-        PetCapture pair = scanner->capture[tail % PET_CAPTURE_CAPACITY];
-        atomic_store_explicit(&scanner->tail, tail + 1u, memory_order_release);
-        if(decode_pair(scanner, &pair)) {
-            /* Never publish a frame decoded across an overflow. */
-            if(atomic_load_explicit(&scanner->overruns, memory_order_acquire) == seen_overruns &&
-               !interrupted(scanner)) {
-                scanner->detected_ms = now_ms() - scanner->started_ms;
-                return true;
-            }
-        }
+        if(!had_pair) furi_delay_ms(2);
     }
     return false;
 }

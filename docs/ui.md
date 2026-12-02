@@ -10,6 +10,8 @@ Home offers **Scan FDX-B**, **Pet profiles**, **Scan history**, **Settings**, an
 
 During scanning, animation and elapsed seconds show activity. The active backend and requested carrier are displayed, not a proximity meter. Hold close and still. Left cancels; Right restarts; Back also cancels. Continuous mode has no total timeout; disabling it selects a 30-second attempt. Automatic frequency switching has a separate dwell timer and tears down acquisition/carrier between sessions.
 
+Automatic mode stays on a promising frequency beyond its normal dwell while signal/frame progress is recent. Coarse signal-only holds are bounded to avoid locking onto desk noise; valid decoded frames renew the read attempt. Alternation resumes after progress is lost. No transmit-power boost is applied.
+
 With LED enabled, scanning blinks blue. Yellow marks qualifying signal activity or a partial decoded frame, neither of which establishes a valid chip identification. Noise can trigger yellow; it is not a proximity measurement. Green is reserved for the bounded success flash after repeated matching-frame validation and an accepted identifier. Scanning never blinks green for partial frames. Cancellation, errors, switching and exit stop the app-owned blink. Vibration and sound remain independent.
 
 With Sound enabled, entering yellow plays a quiet 131 Hz, 100 ms low-pitched beep. With Vibration enabled, it also gives a 25 ms tap. This occurs once per signal onset, at most once every two seconds; noise-triggered yellow can also trigger this feedback. A validated read plays a rising C5/E5/G5 melody and a 250 ms vibration. Sound, vibration and LED switches remain independent, and system notification settings still apply. The built-in speaker cannot reproduce deep bass.
