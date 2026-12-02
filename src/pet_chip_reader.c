@@ -41,6 +41,7 @@ enum {
     EventActions, EventDetails, EventLookup, EventSave, EventName, EventNotes,
     EventDelete, EventConfirm, EventExport, EventCsv, EventJson, EventClear,
     EventEditDone, EventResultBack, EventDiagnostics, EventDiagnosticExport,
+    EventProfileActions,
     EventScannerSettingBase = 500,
     EventProfileBase = 100, EventHistoryBase = 200, EventSettingBase = 400,
 };
@@ -73,6 +74,9 @@ typedef struct {
     PetScannerStatus scanner_status;
     bool scanner_settings_locked;
     const NotificationSequence* scan_led;
+    bool signal_feedback_active;
+    bool signal_feedback_sent;
+    uint32_t signal_feedback_ms;
     uint32_t scan_led_hz;
     bool scan_cancelled;
     bool scan_diagnostics;
@@ -244,7 +248,37 @@ static void stop_scan_led(PetApp* app) {
     app->scan_led_hz = 0;
 }
 
+static const NotificationMessage signal_hum = {
+    .type = NotificationMessageTypeSoundOn,
+    .data.sound = {.frequency = 130.81f, .volume = 0.12f},
+};
+static const NotificationSequence signal_tone = {
+    &signal_hum, &message_delay_100, &message_sound_off, NULL,
+};
+static const NotificationSequence signal_haptic = {
+    &message_vibro_on, &message_delay_25, &message_vibro_off, NULL,
+};
+static const NotificationSequence result_haptic = {
+    &message_vibro_on, &message_delay_250, &message_vibro_off, NULL,
+};
+static void update_signal_feedback(PetApp* app) {
+    const PetScannerStatus* status = &app->scanner_status;
+    bool active = status->state == PetScannerReading &&
+                  (status->signal_sensed || status->frame_sensed);
+    if(!active) { app->signal_feedback_active = false; return; }
+    if(app->signal_feedback_active) return;
+    app->signal_feedback_active = true;
+    uint32_t now = now_ms();
+    if(app->signal_feedback_sent && (uint32_t)(now - app->signal_feedback_ms) < 2000u) return;
+    if(!app->db->settings[PetSound] && !app->db->settings[PetVibration]) return;
+    app->signal_feedback_sent = true;
+    app->signal_feedback_ms = now;
+    if(app->db->settings[PetSound]) notification_message(app->notifications, &signal_tone);
+    if(app->db->settings[PetVibration]) notification_message(app->notifications, &signal_haptic);
+}
+
 static void update_scan_led(PetApp* app) {
+    update_signal_feedback(app);
     const PetScannerStatus* status = &app->scanner_status;
     if(!app->db->settings[PetLed] ||
        (status->state != PetScannerStarting && status->state != PetScannerReading)) {
@@ -269,14 +303,16 @@ static void stop_worker(PetApp* app) {
        app->scanner_status.state == PetScannerSwitching) app->scan_cancelled = true;
     pet_scanner_stop(app->worker);
     stop_scan_led(app);
+    app->signal_feedback_active = false;
     pet_scanner_get_status(app->worker, &app->scanner_status);
     persist_diagnostics(app);
 }
 static const NotificationSequence result_tone = {
-    &message_note_c5, &message_delay_100, &message_sound_off, NULL,
+    &message_note_c5, &message_delay_100, &message_note_e5, &message_delay_100,
+    &message_note_g5, &message_delay_100, &message_sound_off, NULL,
 };
 static void notify_result(PetApp* app) {
-    if(app->db->settings[PetVibration]) notification_message(app->notifications, &sequence_single_vibro);
+    if(app->db->settings[PetVibration]) notification_message(app->notifications, &result_haptic);
     if(app->db->settings[PetLed]) notification_message(app->notifications, &sequence_blink_green_100);
     if(app->db->settings[PetSound]) notification_message(app->notifications, &result_tone);
 }
@@ -292,6 +328,8 @@ static void button_callback(GuiButtonType button, InputType type, void* context)
         send_event(app, button == GuiButtonTypeRight ? EventConfirm : EventResultBack);
     else if(app->page == PageResult)
         send_event(app, button == GuiButtonTypeLeft ? EventScan : EventActions);
+    else if(app->page == PageProfile)
+        send_event(app, button == GuiButtonTypeRight ? EventProfileActions : EventResultBack);
 }
 static void input_done(void* context) { send_event(context, EventEditDone); }
 static void menu_begin(PetApp* app, PetPage page, const char* title) {
@@ -406,7 +444,7 @@ static void show_result(PetApp* app) {
     if(app->db->settings[PetSavedNames] && p >= 0 && app->db->profiles[p].name[0]) title = app->db->profiles[p].name;
     widget_add_text_box_element(app->widget, 0, 0, 128, 14, AlignCenter, AlignTop, title, true);
     const char* id = app->db->settings[PetFullId] ? app->tag.id : "Identifier hidden";
-    widget_add_string_element(app->widget, 64, 27, AlignCenter, AlignBottom, FontSecondary, id);
+    widget_add_string_element(app->widget, 64, 27, AlignCenter, AlignBottom, FontPrimary, id);
     char extra[48];
     if(app->db->settings[PetDecodedFields]) snprintf(extra, sizeof(extra), "%s %u", pet_code_kind(app->tag.code), app->tag.code);
     else snprintf(extra, sizeof(extra), "FDX-B decoder validated");
@@ -445,7 +483,7 @@ static void show_history(PetApp* app) {
     if(!app->db->history_count) menu_item(app, "No saved scans", EventResultBack);
     menu_show(app);
 }
-static void show_profile(PetApp* app) {
+static void show_profile_actions(PetApp* app) {
     if(app->profile < 0 || app->profile >= app->db->profile_count) { show_profiles(app); return; }
     PetProfile* p = &app->db->profiles[app->profile];
     pet_tag_parse(&app->tag, p->raw, PET_RAW_SIZE);
@@ -456,6 +494,26 @@ static void show_profile(PetApp* app) {
     menu_item(app, "AAHA lookup URL", EventLookup);
     menu_item(app, "Delete profile + its scans", EventDelete);
     menu_show(app);
+}
+static void show_profile(PetApp* app) {
+    if(app->profile < 0 || app->profile >= app->db->profile_count) { show_profiles(app); return; }
+    PetProfile* p = &app->db->profiles[app->profile];
+    pet_tag_parse(&app->tag, p->raw, PET_RAW_SIZE);
+    app->page = PageProfile;
+    widget_reset(app->widget);
+    widget_add_text_box_element(app->widget, 0, 0, 128, 12, AlignCenter, AlignTop,
+        app->db->settings[PetSavedNames] && p->name[0] ? p->name : "FDX-B chip ID", true);
+    if(app->db->settings[PetFullId]) {
+        char first[9];
+        snprintf(first, sizeof(first), "%.8s", app->tag.id);
+        widget_add_string_element(app->widget, 64, 31, AlignCenter, AlignBottom, FontBigNumbers, first);
+        widget_add_string_element(app->widget, 64, 51, AlignCenter, AlignBottom, FontBigNumbers, app->tag.id + 8);
+    } else {
+        widget_add_string_element(app->widget, 64, 32, AlignCenter, AlignBottom, FontSecondary, "Identifier hidden");
+    }
+    widget_add_button_element(app->widget, GuiButtonTypeLeft, "Back", button_callback, app);
+    widget_add_button_element(app->widget, GuiButtonTypeRight, "Actions", button_callback, app);
+    view_dispatcher_switch_to_view(app->dispatcher, ViewWidget);
 }
 static void show_details(PetApp* app, PetPage back) {
     furi_string_printf(app->content, "Protocol: FDX-B\n");
@@ -802,6 +860,7 @@ static bool custom_callback(void* context, uint32_t event) {
         return true;
     }
     switch(event) {
+    case EventProfileActions: show_profile_actions(app); break;
     case EventScan: start_scan(app, true); break;
     case EventProfiles: show_profiles(app); break;
     case EventHistory: show_history(app); break;

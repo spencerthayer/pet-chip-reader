@@ -12,6 +12,8 @@ During scanning, animation and elapsed seconds show activity. The active backend
 
 With LED enabled, scanning blinks blue. Yellow marks qualifying signal activity or a partial decoded frame, neither of which establishes a valid chip identification. Noise can trigger yellow; it is not a proximity measurement. Green is reserved for the bounded success flash after repeated matching-frame validation and an accepted identifier. Scanning never blinks green for partial frames. Cancellation, errors, switching and exit stop the app-owned blink. Vibration and sound remain independent.
 
+With Sound enabled, entering yellow plays a quiet 131 Hz, 100 ms low-pitched beep. With Vibration enabled, it also gives a 25 ms tap. This occurs once per signal onset, at most once every two seconds; noise-triggered yellow can also trigger this feedback. A validated read plays a rising C5/E5/G5 melody and a 250 ms vibration. Sound, vibration and LED switches remain independent, and system notification settings still apply. The built-in speaker cannot reproduce deep bass.
+
 A validated result shows the chip ID (or the configured hidden-ID label), allocation information and actions. A saved pet name can replace the result heading. Left restarts; Right opens Actions. Actions includes details/raw data, the AAHA URL, save/open profile and scan again. When auto resume is on, open Actions within the three-second result interval to stop automatic scanning.
 
 Details scroll through decoded fields, raw bytes and saved profile dates/notes. Temperature is shown only if recognized by the firmware and applicable to the tag. Lookup displays an offline URL and the chip ID for manual use on a phone or computer. It does not send the ID anywhere.

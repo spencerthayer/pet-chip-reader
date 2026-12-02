@@ -24,10 +24,10 @@ def run():
 
     callbacks = "\n".join(function(name) for name in (
         "setting_changed", "settings_enter", "show_settings", "find_fdxb_protocol",
-        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result",
+        "stop_scan_led", "update_signal_feedback", "update_scan_led", "stop_worker", "notify_result",
         "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
-    tone = re.search(r"static const NotificationSequence result_tone = \{.*?\};", source, re.S).group()
+    tone = "\n".join(re.findall(r"static const Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
     harness = r'''
 #include "pet_core.h"
 #include <assert.h>
@@ -40,12 +40,17 @@ enum {ScannerBackend, ScannerCarrier, ScannerAutomatic, ScannerDwell, ScannerDia
 enum {PetScannerFirmware, PetScannerNativeFDXB, PetScannerNativeStandard, PetScannerAutomatic};
 enum {PageSettings, ViewSettings, EventSettingBase=400, EventScannerSettingBase=500,
       EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear};
-typedef int NotificationMessage;
-typedef const NotificationMessage* NotificationSequence[8];
-static const NotificationMessage message_note_c5=1, message_delay_100=2, message_sound_off=3;
+enum {NotificationMessageTypeSoundOn=1, NotificationMessageTypeSoundOff, NotificationMessageTypeVibro, NotificationMessageTypeDelay};
+typedef struct { int type; union { struct { float frequency,volume; } sound; struct { unsigned length; } delay; } data; } NotificationMessage;
+typedef const NotificationMessage* NotificationSequence[16];
+static const NotificationMessage message_note_c5={.type=1}, message_note_e5={.type=1}, message_note_g5={.type=1},
+    message_delay_100={.type=4,.data.delay.length=100}, message_delay_25={.type=4,.data.delay.length=25},
+    message_delay_250={.type=4,.data.delay.length=250}, message_sound_off={.type=2},
+    message_vibro_on={.type=3}, message_vibro_off={.type=3};
 static const NotificationSequence sequence_blink_start_blue={0}, sequence_blink_start_yellow={0},
-    sequence_blink_stop={0}, sequence_blink_green_100={0},
-    sequence_single_vibro={0};
+    sequence_blink_stop={0}, sequence_blink_green_100={0};
+static uint32_t test_now;
+static uint32_t now_ms(void) { return test_now; }
 enum {PetScannerIdle,PetScannerStarting,PetScannerReading,PetScannerSwitching,PetScannerDetected,
       PetScannerTimedOut,PetScannerStopped,PetScannerError};
 typedef struct {
@@ -80,6 +85,7 @@ typedef struct { VariableItemList* settings; VariableItem* setting_items[PET_SET
     VariableItem* scanner_items[ScannerSettingCount]; PetDatabase* db;
     PetScannerSettings scanner_settings; void* dispatcher; int page; uint32_t event;
     void* notifications; const NotificationSequence* scan_led; uint32_t scan_led_hz;
+    bool signal_feedback_active,signal_feedback_sent; uint32_t signal_feedback_ms;
     PetScanner* worker; PetScannerStatus scanner_status; bool scan_cancelled;
     bool scan_attempted,scan_diagnostics,diagnostics_saved,read_diagnostics_saved;
     FuriString* content; } PetApp;
@@ -204,6 +210,37 @@ int main(void) {
     stop_worker(&app); assert(notification_count==before+1);
     before=notification_count; notify_result(&app);
     assert(notification_count==before+1 && notifications[before]==&sequence_blink_green_100);
+    notification_count=0;
+    app.signal_feedback_active=false; app.signal_feedback_sent=false;
+    db->settings[PetLed]=false; db->settings[PetSound]=true; db->settings[PetVibration]=true;
+    app.scanner_status=(PetScannerStatus){.state=PetScannerReading,.signal_sensed=true};
+    test_now=UINT32_MAX-999u; update_scan_led(&app);
+    assert(notification_count==2 && notifications[0]==&signal_tone && notifications[1]==&signal_haptic);
+    for(unsigned i=0;i<10;++i) update_scan_led(&app);
+    assert(notification_count==2); /* No repeated beep for a sustained signal. */
+    app.scanner_status.signal_sensed=false; update_scan_led(&app);
+    test_now+=1000u; app.scanner_status.signal_sensed=true; update_scan_led(&app);
+    assert(notification_count==2); /* Chatter suppressed across tick wrap. */
+    app.scanner_status.signal_sensed=false; update_scan_led(&app);
+    test_now+=1000u; app.scanner_status.frame_sensed=true; update_scan_led(&app);
+    assert(notification_count==4);
+    app.scanner_status.frame_sensed=false; update_scan_led(&app);
+    test_now+=2000u; db->settings[PetSound]=false;
+    app.scanner_status.signal_sensed=true; update_scan_led(&app);
+    assert(notification_count==5 && notifications[4]==&signal_haptic);
+    app.scanner_status.signal_sensed=false; update_scan_led(&app);
+    test_now+=2000u; db->settings[PetVibration]=false; db->settings[PetSound]=true;
+    app.scanner_status.signal_sensed=true; update_scan_led(&app);
+    assert(notification_count==6 && notifications[5]==&signal_tone);
+    notification_count=0; db->settings[PetVibration]=true; db->settings[PetLed]=true;
+    notify_result(&app);
+    assert(notification_count==3 && notifications[0]==&result_haptic &&
+           notifications[1]==&sequence_blink_green_100 && notifications[2]==&result_tone);
+    assert(signal_hum.data.sound.frequency<200 && signal_hum.data.sound.volume<=.15f);
+    assert(signal_tone[2]==&message_sound_off && signal_haptic[2]==&message_vibro_off);
+    assert(result_haptic[1]->data.delay.length==250 && result_haptic[2]==&message_vibro_off);
+    assert(result_tone[0]==&message_note_c5 && result_tone[2]==&message_note_e5 &&
+           result_tone[4]==&message_note_g5 && result_tone[6]==&message_sound_off && !result_tone[7]);
     FuriString displayed={.text="visible text stays alive"};
     app.content=&displayed;
     app.scan_attempted=true; app.scan_diagnostics=true;
