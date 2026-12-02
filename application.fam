@@ -1,0 +1,13 @@
+App(
+    appid="pet_chip_reader",
+    name="Pet Chip Reader",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="pet_chip_reader_app",
+    requires=["gui", "storage", "notification"],
+    stack_size=4096,
+    fap_category="Tools",
+    fap_version="1.0",
+    fap_description="Offline FDX-B animal microchip reader and local pet profiles",
+    fap_author="Pet Chip Reader contributors",
+    sources=["src/*.c"],
+)

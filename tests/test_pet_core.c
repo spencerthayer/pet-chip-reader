@@ -1,0 +1,192 @@
+#include "../src/pet_core.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void set_bits(uint8_t* raw, unsigned start, unsigned count, uint64_t value) {
+    for(unsigned i = 0; i < count; ++i) {
+        unsigned bit = start + i;
+        raw[bit / 8] |= ((value >> i) & 1) << (7 - bit % 8);
+    }
+}
+static void make_tag(uint8_t* raw, uint16_t code, uint64_t national) {
+    memset(raw, 0, PET_RAW_SIZE);
+    set_bits(raw, 0, 38, national); set_bits(raw, 38, 10, code); set_bits(raw, 63, 1, 1);
+}
+static uint32_t crc(const uint8_t* data, size_t size) {
+    uint32_t c = UINT32_MAX;
+    for(size_t i = 0; i < size; ++i) {
+        c ^= data[i];
+        for(unsigned j = 0; j < 8; ++j) c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+static void repair_crc(uint8_t* bytes, size_t size) {
+    uint32_t c = crc(bytes + 12, size - 12);
+    for(unsigned i = 0; i < 4; ++i) bytes[8 + i] = c >> (i * 8);
+}
+static FILE* export_file;
+static bool writer(const char* text, size_t size, void* context) {
+    return fwrite(text, 1, size, context) == size;
+}
+static bool fail_writer(const char* text, size_t size, void* context) {
+    (void)text; (void)size; (void)context; return false;
+}
+typedef struct {
+    char paths[3][1024];
+    int fail_rename;
+    bool fail_remove;
+    unsigned rename_count;
+} TestStorage;
+static bool disk_exists(void* context, PetFile file) {
+    TestStorage* disk = context;
+    return access(disk->paths[file], F_OK) == 0;
+}
+static bool disk_remove(void* context, PetFile file) {
+    TestStorage* disk = context;
+    return !disk->fail_remove && remove(disk->paths[file]) == 0;
+}
+static bool disk_rename(void* context, PetFile from, PetFile to) {
+    TestStorage* disk = context;
+    if((int)++disk->rename_count == disk->fail_rename) return false;
+    /* Flipper's rename does not overwrite an existing destination. */
+    if(disk_exists(context, to)) return false;
+    return rename(disk->paths[from], disk->paths[to]) == 0;
+}
+static void disk_put(TestStorage* disk, PetFile file, const char* value) {
+    FILE* f = fopen(disk->paths[file], "wb"); assert(f);
+    assert(fwrite(value, 1, strlen(value), f) == strlen(value)); assert(!fclose(f));
+}
+static void disk_expect(TestStorage* disk, PetFile file, const char* expected) {
+    FILE* f = fopen(disk->paths[file], "rb"); assert(f);
+    char value[32] = {0}; size_t length = fread(value, 1, sizeof(value) - 1, f);
+    assert(length == strlen(expected) && !strcmp(value, expected)); assert(!fclose(f));
+}
+static void test_storage(const char* directory) {
+    TestStorage disk = {0};
+    const PetStorageOps ops = { disk_exists, disk_remove, disk_rename };
+    for(unsigned i = 0; i < 3; ++i)
+        snprintf(disk.paths[i], sizeof(disk.paths[i]), "%s/store-%u", directory, i);
+    assert(!pet_store_replace(&ops, &disk)); /* An absent temporary file cannot replace current. */
+    disk_put(&disk, PetFileTemporary, "first");
+    assert(pet_store_replace(&ops, &disk)); disk_expect(&disk, PetFileCurrent, "first");
+    disk_put(&disk, PetFileTemporary, "second");
+    disk.rename_count = 0; disk.fail_rename = 1;
+    assert(!pet_store_replace(&ops, &disk)); disk_expect(&disk, PetFileCurrent, "first");
+    disk.rename_count = 0; disk.fail_rename = 2;
+    assert(!pet_store_replace(&ops, &disk)); /* Failed install rolls back old current. */
+    disk_expect(&disk, PetFileCurrent, "first");
+    disk.fail_rename = 0; disk.rename_count = 0;
+    assert(pet_store_replace(&ops, &disk));
+    disk_expect(&disk, PetFileCurrent, "second"); disk_expect(&disk, PetFileBackup, "first");
+    disk_put(&disk, PetFileTemporary, "third");
+    disk.fail_remove = true;
+    assert(!pet_store_replace(&ops, &disk));
+    disk_expect(&disk, PetFileCurrent, "second"); disk_expect(&disk, PetFileBackup, "first");
+    disk.fail_remove = false;
+    assert(!remove(disk.paths[PetFileCurrent])); /* Power loss after current -> backup. */
+    assert(pet_store_replace(&ops, &disk));
+    disk_expect(&disk, PetFileCurrent, "third"); disk_expect(&disk, PetFileBackup, "first");
+}
+
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    uint8_t raw[PET_RAW_SIZE]; PetTag tag;
+    make_tag(raw, 0, 0);
+    assert(pet_tag_parse(&tag, raw, sizeof(raw)));
+    assert(!strcmp(tag.id, "000000000000000") && tag.animal);
+    assert(!pet_tag_parse(&tag, raw, 10)); assert(!pet_tag_parse(&tag, raw, 12));
+    assert(!pet_tag_parse(&tag, NULL, 11));
+    const uint16_t codes[] = {1, 840, 899, 900, 985, 998, 999, 1000, 1023};
+    for(unsigned i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i) {
+        make_tag(raw, codes[i], 274877906943ULL);
+        assert(pet_tag_parse(&tag, raw, sizeof(raw)));
+        assert(tag.code == codes[i] && tag.national == 274877906943ULL);
+        assert(strlen(tag.id) == (codes[i] < 1000 ? 15 : 16));
+    }
+    assert(!strcmp(pet_code_kind(985), "Manufacturer code"));
+    assert(!strcmp(pet_code_kind(999), "Test code"));
+    assert(!strcmp(pet_code_kind(1023), "Non-standard code"));
+    make_tag(raw, 985, 123); pet_tag_parse(&tag, raw, sizeof(raw));
+    assert(!strcmp(tag.id, "985000000000123"));
+    PetDatabase* db = malloc(sizeof(*db)); PetDatabase* loaded = malloc(sizeof(*loaded));
+    pet_database_init(db);
+    assert(pet_record(db, raw, 0));
+    assert(db->profiles[0].first == 0 && db->profiles[0].last == 0);
+    raw[8] = 0x42;
+    assert(pet_record(db, raw, 100)); assert(pet_record(db, raw, 90));
+    assert(pet_record(db, raw, 120)); assert(db->profile_count == 1);
+    assert(db->profiles[0].first == 90 && db->profiles[0].last == 120);
+    assert(db->history_count == 4 && db->history[0].timestamp == 0);
+    strcpy(db->profiles[0].name, "Milo, \"cat\"");
+    strcpy(db->profiles[0].notes, "Line one\nLine two\\end");
+    uint8_t* bytes = malloc(PET_STORE_MAX); uint8_t* bad = malloc(PET_STORE_MAX);
+    size_t size = pet_store_encode(db, bytes, PET_STORE_MAX);
+    assert(size > 0 && pet_store_decode(loaded, bytes, size));
+    assert(loaded->profile_count == 1 && !strcmp(loaded->profiles[0].name, db->profiles[0].name));
+    assert(!memcmp(loaded->history[3].raw, raw, PET_RAW_SIZE));
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) assert(db->settings[i] == loaded->settings[i]);
+    assert(!pet_store_encode(db, bytes, 8));
+    for(size_t length = 0; length < size; ++length) assert(!pet_store_decode(loaded, bytes, length));
+    for(size_t offset = 0; offset < size; ++offset) {
+        memcpy(bad, bytes, size); bad[offset] ^= 1;
+        assert(!pet_store_decode(loaded, bad, size));
+    }
+    memcpy(bad, bytes, size); bad[14] = PET_PROFILE_MAX + 1; repair_crc(bad, size);
+    assert(!pet_store_decode(loaded, bad, size));
+    memcpy(bad, bytes, size); memset(bad + 24 + PET_RAW_SIZE, 'x', PET_NAME_SIZE); repair_crc(bad, size);
+    assert(!pet_store_decode(loaded, bad, size));
+    /* A checksummed history entry whose ID has no matching profile is still corrupt. */
+    memcpy(bad, bytes, size); bad[24 + PET_RAW_SIZE + PET_NAME_SIZE + PET_NOTES_SIZE + 8] ^= 1;
+    repair_crc(bad, size); assert(!pet_store_decode(loaded, bad, size));
+    /* Duplicate profile identities are rejected even with a valid checksum. */
+    uint8_t second[PET_RAW_SIZE]; make_tag(second, 840, 456); assert(pet_record(db, second, 200));
+    size = pet_store_encode(db, bytes, PET_STORE_MAX);
+    memcpy(bad, bytes, size);
+    memcpy(bad + 24 + PET_RAW_SIZE + PET_NAME_SIZE + PET_NOTES_SIZE + 8, bad + 24, PET_RAW_SIZE);
+    repair_crc(bad, size); assert(!pet_store_decode(loaded, bad, size));
+    char path[1024];
+    for(unsigned json = 0; json < 2; ++json) {
+        snprintf(path, sizeof(path), "%s/export.%s", argv[1], json ? "json" : "csv");
+        export_file = fopen(path, "wb"); assert(export_file);
+        assert(pet_export(db, json, writer, export_file)); assert(fclose(export_file) == 0);
+    }
+    assert(!pet_export(db, false, fail_writer, NULL));
+    for(unsigned i = 0; i < PET_HISTORY_MAX + 3; ++i) assert(pet_record(db, second, 200 + i));
+    assert(db->history_count == PET_HISTORY_MAX && db->history[0].timestamp == 203);
+    pet_profile_delete(db, 1); assert(db->profile_count == 1 && db->history_count == 0);
+    for(unsigned i = 1; i < PET_PROFILE_MAX; ++i) {
+        make_tag(second, 840, i); assert(pet_record(db, second, 100));
+    }
+    make_tag(second, 840, 9999); assert(!pet_record(db, second, 200));
+    assert(db->profile_count == PET_PROFILE_MAX);
+    pet_history_clear(db); assert(db->history_count == 0 && db->profile_count == PET_PROFILE_MAX);
+    PetScan scan = {0};
+    pet_scan_start(&scan, 100, true); assert(scan.state == PetScanning);
+    assert(!pet_scan_timeout(&scan, 30100, true));
+    assert(!pet_scan_timeout(&scan, 30099, false)); assert(pet_scan_timeout(&scan, 30100, false));
+    assert(!pet_scan_accept(&scan, raw, true, true, 30101)); /* Late callback after timeout. */
+    pet_scan_start(&scan, 0, true); pet_scan_cancel(&scan);
+    assert(!pet_scan_accept(&scan, raw, true, true, 1)); /* Cancelled completion ignored. */
+    assert(!pet_scan_resume_due(&scan, 50000));
+    pet_scan_start(&scan, 20, true);
+    assert(pet_scan_accept(&scan, raw, true, true, 30));
+    assert(!pet_scan_resume_due(&scan, 3029)); assert(pet_scan_resume_due(&scan, 3030));
+    pet_scan_start(&scan, 3030, false); raw[9] ^= 1;
+    assert(!pet_scan_accept(&scan, raw, true, true, 3040)); /* Changing extra data stays same chip. */
+    assert(!pet_scan_resume_due(&scan, 3789)); assert(pet_scan_resume_due(&scan, 3790));
+    pet_scan_start(&scan, 4000, true); assert(pet_scan_accept(&scan, raw, true, false, 4001));
+    assert(scan.state == PetResult && !pet_scan_resume_due(&scan, 10000));
+    pet_scan_start(&scan, UINT32_MAX - 1000, true);
+    assert(!pet_scan_timeout(&scan, 1000, false)); assert(pet_scan_timeout(&scan, 29000, false));
+    pet_scan_start(&scan, UINT32_MAX - 100, true);
+    assert(pet_scan_accept(&scan, raw, false, true, UINT32_MAX - 50));
+    assert(!pet_scan_resume_due(&scan, 2948)); assert(pet_scan_resume_due(&scan, 2949));
+    pet_scan_cancel(&scan); assert(scan.state == PetIdle && !pet_scan_resume_due(&scan, 5000));
+    test_storage(argv[1]);
+    free(db); free(loaded); free(bytes); free(bad);
+    puts("pet_core: parsing, profiles, corruption, export, storage rollback, duplicates and lifecycle assertions passed");
+    return 0;
+}

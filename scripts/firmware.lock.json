@@ -1,0 +1,13 @@
+{
+  "firmware": "Momentum",
+  "version": "mntm-012",
+  "commit": "e1784e7418d8b074e971983ceb6fef0f37e52ae4",
+  "repository": "https://github.com/Next-Flip/Momentum-Firmware",
+  "hardware_target": "f7",
+  "api_version": "87.1",
+  "sdk_url": "https://github.com/Next-Flip/Momentum-Firmware/releases/download/mntm-012/flipper-z-f7-sdk-mntm-012.zip",
+  "sdk_sha256": "c90530c3e0aa7bc4356b8521df20d23d7b4a5435ab58a2530ffb696200408cc2",
+  "ufbt_version": "0.2.6",
+  "toolchain_version": "39",
+  "source_date_epoch": 1767224159
+}

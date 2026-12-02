@@ -1,0 +1,257 @@
+#include "pet_core.h"
+#include <stdio.h>
+#include <string.h>
+#include <inttypes.h>
+
+static uint64_t bits_le(const uint8_t* raw, unsigned start, unsigned count) {
+    uint64_t value = 0;
+    for(unsigned i = 0; i < count; ++i)
+        value |= (uint64_t)((raw[(start + i) / 8] >> (7 - (start + i) % 8)) & 1) << i;
+    return value;
+}
+
+static void decimal_digits(char* out, uint64_t value, unsigned digits) {
+    while(digits) {
+        out[--digits] = '0' + value % 10;
+        value /= 10;
+    }
+}
+
+bool pet_tag_parse(PetTag* tag, const uint8_t* raw, size_t size) {
+    if(!tag || !raw || size != PET_RAW_SIZE) return false;
+    memcpy(tag->raw, raw, PET_RAW_SIZE);
+    tag->national = bits_le(raw, 0, 38);
+    tag->code = (uint16_t)bits_le(raw, 38, 10);
+    tag->extra = bits_le(raw, 48, 1) != 0;
+    tag->animal = bits_le(raw, 63, 1) != 0;
+    unsigned code_digits = tag->code < 1000 ? 3 : 4;
+    decimal_digits(tag->id, tag->code, code_digits);
+    decimal_digits(tag->id + code_digits, tag->national, 12);
+    tag->id[code_digits + 12] = 0;
+    return true;
+}
+
+const char* pet_code_kind(uint16_t code) {
+    if(code >= 1000) return "Non-standard code";
+    if(code == 999) return "Test code";
+    if(code >= 900) return "Manufacturer code";
+    return "Country allocation";
+}
+
+void pet_database_init(PetDatabase* db) {
+    memset(db, 0, sizeof(*db));
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) db->settings[i] = true;
+    db->settings[PetAutoResume] = false;
+    db->settings[PetSound] = false;
+}
+
+static bool same_id(const uint8_t* a, const uint8_t* b) {
+    /* Temperature and extra fields may change, but they do not identify a different animal. */
+    return memcmp(a, b, 6) == 0;
+}
+
+int pet_profile_find(const PetDatabase* db, const uint8_t* raw) {
+    for(unsigned i = 0; i < db->profile_count; ++i)
+        if(same_id(db->profiles[i].raw, raw)) return (int)i;
+    return -1;
+}
+
+bool pet_record(PetDatabase* db, const uint8_t* raw, uint32_t timestamp) {
+    int index = pet_profile_find(db, raw);
+    if(index < 0) {
+        if(db->profile_count == PET_PROFILE_MAX) return false;
+        index = db->profile_count++;
+        memset(&db->profiles[index], 0, sizeof(PetProfile));
+    }
+    PetProfile* profile = &db->profiles[index];
+    memcpy(profile->raw, raw, PET_RAW_SIZE);
+    if(timestamp) {
+        if(!profile->first || timestamp < profile->first) profile->first = timestamp;
+        if(timestamp > profile->last) profile->last = timestamp;
+    }
+    if(db->history_count == PET_HISTORY_MAX) {
+        memmove(db->history, db->history + 1, (PET_HISTORY_MAX - 1) * sizeof(PetHistory));
+        --db->history_count;
+    }
+    PetHistory* entry = &db->history[db->history_count++];
+    memcpy(entry->raw, raw, PET_RAW_SIZE);
+    entry->timestamp = timestamp;
+    return true;
+}
+
+void pet_profile_delete(PetDatabase* db, uint16_t index) {
+    if(index >= db->profile_count) return;
+    uint16_t out = 0;
+    for(unsigned i = 0; i < db->history_count; ++i) {
+        if(!same_id(db->history[i].raw, db->profiles[index].raw))
+            db->history[out++] = db->history[i];
+    }
+    db->history_count = out;
+    --db->profile_count;
+    memmove(&db->profiles[index], &db->profiles[index + 1],
+            (db->profile_count - index) * sizeof(PetProfile));
+}
+
+void pet_history_clear(PetDatabase* db) {
+    db->history_count = 0;
+}
+
+static uint32_t checksum(const uint8_t* data, size_t size) {
+    uint32_t crc = UINT32_MAX;
+    for(size_t i = 0; i < size; ++i) {
+        crc ^= data[i];
+        for(unsigned j = 0; j < 8; ++j)
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+static void put32(uint8_t* out, uint32_t v) {
+    for(unsigned i = 0; i < 4; ++i) out[i] = (uint8_t)(v >> (8 * i));
+}
+static uint32_t get32(const uint8_t* in) {
+    return (uint32_t)in[0] | (uint32_t)in[1] << 8 | (uint32_t)in[2] << 16 |
+           (uint32_t)in[3] << 24;
+}
+#define PROFILE_DISK_SIZE (PET_RAW_SIZE + PET_NAME_SIZE + PET_NOTES_SIZE + 8)
+#define HISTORY_DISK_SIZE (PET_RAW_SIZE + 4)
+
+size_t pet_store_encode(const PetDatabase* db, uint8_t* out, size_t capacity) {
+    if(db->profile_count > PET_PROFILE_MAX || db->history_count > PET_HISTORY_MAX) return 0;
+    size_t size = 24 + db->profile_count * PROFILE_DISK_SIZE +
+                  db->history_count * HISTORY_DISK_SIZE;
+    if(size > capacity) return 0;
+    memcpy(out, "PET1", 4);
+    put32(out + 4, (uint32_t)size);
+    uint16_t flags = 0;
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) flags |= db->settings[i] << i;
+    out[12] = flags; out[13] = flags >> 8;
+    out[14] = db->profile_count; out[15] = db->history_count;
+    memset(out + 16, 0, 8);
+    size_t at = 24;
+    for(unsigned i = 0; i < db->profile_count; ++i) {
+        const PetProfile* p = &db->profiles[i];
+        memcpy(out + at, p->raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        memcpy(out + at, p->name, PET_NAME_SIZE); at += PET_NAME_SIZE;
+        memcpy(out + at, p->notes, PET_NOTES_SIZE); at += PET_NOTES_SIZE;
+        put32(out + at, p->first); put32(out + at + 4, p->last); at += 8;
+    }
+    for(unsigned i = 0; i < db->history_count; ++i) {
+        memcpy(out + at, db->history[i].raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        put32(out + at, db->history[i].timestamp); at += 4;
+    }
+    put32(out + 8, checksum(out + 12, size - 12));
+    return size;
+}
+
+bool pet_store_decode(PetDatabase* db, const uint8_t* in, size_t size) {
+    if(size < 24 || size > PET_STORE_MAX || memcmp(in, "PET1", 4) != 0 ||
+       get32(in + 4) != size || get32(in + 8) != checksum(in + 12, size - 12)) return false;
+    uint16_t flags = in[12] | (uint16_t)in[13] << 8;
+    if(flags >> PET_SETTINGS_COUNT || in[14] > PET_PROFILE_MAX || in[15] > PET_HISTORY_MAX)
+        return false;
+    for(unsigned i = 16; i < 24; ++i) if(in[i]) return false;
+    if(size != 24u + in[14] * PROFILE_DISK_SIZE + in[15] * HISTORY_DISK_SIZE) return false;
+    pet_database_init(db);
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) db->settings[i] = (flags >> i) & 1;
+    db->profile_count = in[14]; db->history_count = in[15];
+    size_t at = 24;
+    for(unsigned i = 0; i < db->profile_count; ++i) {
+        PetProfile* p = &db->profiles[i];
+        memcpy(p->raw, in + at, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        memcpy(p->name, in + at, PET_NAME_SIZE); at += PET_NAME_SIZE;
+        memcpy(p->notes, in + at, PET_NOTES_SIZE); at += PET_NOTES_SIZE;
+        p->first = get32(in + at); p->last = get32(in + at + 4); at += 8;
+        if(!memchr(p->name, 0, PET_NAME_SIZE) || !memchr(p->notes, 0, PET_NOTES_SIZE) ||
+           (!p->first != !p->last) || p->first > p->last) return false;
+        for(unsigned j = 0; j < i; ++j) if(same_id(p->raw, db->profiles[j].raw)) return false;
+    }
+    for(unsigned i = 0; i < db->history_count; ++i) {
+        memcpy(db->history[i].raw, in + at, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        db->history[i].timestamp = get32(in + at); at += 4;
+        int p = pet_profile_find(db, db->history[i].raw);
+        if(p < 0) return false;
+        uint32_t t = db->history[i].timestamp;
+        if(t && (t < db->profiles[p].first || t > db->profiles[p].last)) return false;
+    }
+    return true;
+}
+
+static bool emit(PetWrite write, void* ctx, const char* text) {
+    return write(text, strlen(text), ctx);
+}
+static bool quoted(PetWrite write, void* ctx, const char* text, bool json) {
+    if(!emit(write, ctx, "\"")) return false;
+    for(const unsigned char* p = (const unsigned char*)text; *p; ++p) {
+        char escaped[8];
+        if(*p == '"') strcpy(escaped, json ? "\\\"" : "\"\"");
+        else if(json && *p == '\\') strcpy(escaped, "\\\\");
+        else if(json && *p < 32) snprintf(escaped, sizeof(escaped), "\\u%04x", *p);
+        else { escaped[0] = *p; escaped[1] = 0; }
+        if(!emit(write, ctx, escaped)) return false;
+    }
+    return emit(write, ctx, "\"");
+}
+
+bool pet_export(const PetDatabase* db, bool json, PetWrite write, void* ctx) {
+    if(!emit(write, ctx, json ? "{\"profiles\":[\n" :
+        "type,id,raw,name,notes,first_rtc_epoch,last_rtc_epoch,scan_rtc_epoch\r\n")) return false;
+    for(unsigned type = 0; type < 2; ++type) {
+        unsigned count = type ? db->history_count : db->profile_count;
+        for(unsigned i = 0; i < count; ++i) {
+            const uint8_t* raw = type ? db->history[i].raw : db->profiles[i].raw;
+            int index = pet_profile_find(db, raw);
+            if(index < 0) return false;
+            const PetProfile* p = &db->profiles[index];
+            PetTag tag; pet_tag_parse(&tag, raw, PET_RAW_SIZE);
+            char hex[PET_RAW_SIZE * 2 + 1];
+            for(unsigned j = 0; j < PET_RAW_SIZE; ++j) snprintf(hex + j * 2, 3, "%02X", raw[j]);
+            char text[160];
+            if(json) snprintf(text, sizeof(text), "%s{\"id\":\"%s\",\"raw\":\"%s\",\"name\":", i ? ",\n" : "", tag.id, hex);
+            else snprintf(text, sizeof(text), "%s,\"%s\",\"%s\",", type ? "scan" : "profile", tag.id, hex);
+            if(!emit(write, ctx, text) || !quoted(write, ctx, p->name, json) ||
+               !emit(write, ctx, json ? ",\"notes\":" : ",") || !quoted(write, ctx, p->notes, json)) return false;
+            uint32_t stamp = type ? db->history[i].timestamp : 0;
+            if(json) snprintf(text, sizeof(text), ",\"first\":%" PRIu32 ",\"last\":%" PRIu32 ",\"scan\":%" PRIu32 "}", p->first, p->last, stamp);
+            else snprintf(text, sizeof(text), ",%" PRIu32 ",%" PRIu32 ",%" PRIu32 "\r\n", p->first, p->last, stamp);
+            if(!emit(write, ctx, text)) return false;
+        }
+        if(json && !emit(write, ctx, type ? "\n]}\n" : "\n],\"history\":[\n")) return false;
+    }
+    return true;
+}
+
+void pet_scan_start(PetScan* scan, uint32_t now, bool manual) {
+    scan->state = PetScanning;
+    scan->started = now;
+    if(manual) scan->has_last = false;
+}
+void pet_scan_cancel(PetScan* scan) { scan->state = PetIdle; }
+bool pet_scan_timeout(PetScan* scan, uint32_t now, bool continuous) {
+    if(scan->state != PetScanning || continuous || (uint32_t)(now - scan->started) < 30000) return false;
+    scan->state = PetIdle;
+    return true;
+}
+bool pet_scan_accept(PetScan* scan, const uint8_t* raw, bool suppress, bool resume, uint32_t now) {
+    if(scan->state != PetScanning) return false;
+    bool duplicate = suppress && scan->has_last && same_id(scan->last, raw);
+    memcpy(scan->last, raw, PET_RAW_SIZE);
+    scan->has_last = true;
+    scan->state = resume ? PetResumePending : PetResult;
+    scan->resume_at = now + (duplicate ? 750 : 3000);
+    return !duplicate;
+}
+bool pet_scan_resume_due(PetScan* scan, uint32_t now) {
+    return scan->state == PetResumePending && (int32_t)(now - scan->resume_at) >= 0;
+}
+
+bool pet_store_replace(const PetStorageOps* ops, void* context) {
+    if(!ops->exists(context, PetFileTemporary)) return false;
+    if(ops->exists(context, PetFileCurrent)) {
+        if(ops->exists(context, PetFileBackup) && !ops->remove(context, PetFileBackup)) return false;
+        if(!ops->rename(context, PetFileCurrent, PetFileBackup)) return false;
+    }
+    if(ops->rename(context, PetFileTemporary, PetFileCurrent)) return true;
+    if(!ops->exists(context, PetFileCurrent) && ops->exists(context, PetFileBackup))
+        ops->rename(context, PetFileBackup, PetFileCurrent);
+    return false;
+}

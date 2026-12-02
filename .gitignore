@@ -32,9 +32,14 @@ bower_components/
 *.pem
 *.key
 
-# Build output
-dist/
+# Packaged deliverables are versioned; intermediates stay local.
+dist/*
+!dist/pet_chip_reader.fap
+!dist/build-manifest.json
+!dist/SHA256SUMS
+!dist/pet-chip-reader-mntm-012.zip
 build/
+.ufbt/
 .cache/
 *.log
 

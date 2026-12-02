@@ -1,0 +1,36 @@
+# Firmware compatibility
+
+## Distributed target
+
+`dist/pet_chip_reader.fap` targets **Momentum mntm-012, Flipper Zero f7, SDK API 87.1**.
+
+| Input | Exact pin |
+| --- | --- |
+| Firmware source | [`e1784e7418d8b074e971983ceb6fef0f37e52ae4`](https://github.com/Next-Flip/Momentum-Firmware/tree/e1784e7418d8b074e971983ceb6fef0f37e52ae4) |
+| Release | [mntm-012](https://github.com/Next-Flip/Momentum-Firmware/releases/tag/mntm-012) |
+| SDK | [`flipper-z-f7-sdk-mntm-012.zip`](https://github.com/Next-Flip/Momentum-Firmware/releases/download/mntm-012/flipper-z-f7-sdk-mntm-012.zip) |
+| SDK SHA256 | `c90530c3e0aa7bc4356b8521df20d23d7b4a5435ab58a2530ffb696200408cc2` |
+| uFBT | 0.2.6; Python dependencies in `scripts/requirements-build.txt` |
+| Compiler toolchain | Flipper generation 39, GCC ARM none-eabi 12.3 |
+
+The immutable SDK digest is checked before deployment. A release tag alone is not treated as an integrity check. The exact FAP digest is in [the generated manifest](../dist/build-manifest.json) and [SHA256SUMS](../dist/SHA256SUMS), not copied into documentation that can become stale after a rebuild.
+
+## Compatibility evidence
+
+| Firmware | Evidence | Distribution status |
+| --- | --- | --- |
+| Momentum mntm-012, API 87.1 | Release SDK is the locked build target; strict FAP import checks apply | Target of the packaged FAP; no hardware validation |
+| Official 1.5.1, API 88.2 | Source compiled and passed SDK `APPCHK` with strict import checking | Source-compatible build check only. The Momentum FAP is **not** an API 88 artifact. |
+| Momentum development `d3f89dfe2ef6b01839201598e9be1590cba80322`, API 87.1 | Public worker/dictionary exports and decoder inspected | Research evidence, not the pinned release build |
+| Official development `be4fb60ebd1a37e6c7217093f7038694196e1723`, API 88.5 | Public worker/dictionary exports inspected | Not compiled or hardware-tested against that development checkout |
+| Unleashed `789ec24e18b20f4bba9fd0873ce5f668b832bcb0` | Worker API/protocol source inspected | Not compiled or hardware-tested. Its ASK134 extension is not used. |
+
+The official release comparison used firmware commit [`9e810dc399e027e48ce07751df72168abbb19065`](https://github.com/flipperdevices/flipperzero-firmware/tree/9e810dc399e027e48ce07751df72168abbb19065) and [official 1.5.1 f7 SDK](https://update.flipperzero.one/builds/firmware/1.5.1/flipper-z-f7-sdk-1.5.1.zip), SHA256 `dfde39df32ba8a9789b26afc1d702579ad8399a1c285770637cfe3287b2e2ffe`. The public release [update index](https://update.flipperzero.one/firmware/directory.json) supplied that digest. That SDK was kept separate from the packaged Momentum build.
+
+The app uses only exported public APIs, not private application structures or copied firmware implementations. Existing protocol descriptor indices are resolved by each SDK's headers at compile time. Export presence is necessary but does not prove RF performance or binary compatibility across firmware families.
+
+## Why a single FAP is not universal
+
+The FAP embeds its target/API metadata. The loader checks the major API and resolves imported symbols. Official API 88 and Momentum API 87 need different builds even though their public source-level worker interfaces overlap. Future releases may change exports, ABI, protocol rendering or hardware behavior. Matching a major API alone is not a hardware test or a guarantee that every required symbol is present.
+
+For another firmware, use its exact SDK and strict import checking, keep the output separate, and perform the [hardware acceptance checks](hardware_validation.md). Do not relabel the packaged Momentum FAP or disable the loader's checks. The project build script intentionally selects only the locked Momentum SDK.

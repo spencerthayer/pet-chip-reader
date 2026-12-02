@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="204" viewBox="0 0 840 204" role="img" aria-labelledby="title desc">
+<title id="title">Pet Chip Reader screen illustrations</title>
+<desc id="desc">Three illustrative 128 by 64 screens: scanning with elapsed time and a chip animation, an FDX-B result, and the detected-chip action menu. Not device screenshots.</desc>
+<rect width="840" height="204" fill="#faf8f2"/>
+<g fill="#111" font-family="monospace" font-size="13"><text x="20" y="22">Scan</text><text x="300" y="22">Result (synthetic ID)</text><text x="580" y="22">Actions</text></g>
+<g transform="translate(20 38) scale(2)" fill="#111" stroke="#111">
+<rect width="128" height="64" rx="2" fill="#e6e7c6"/>
+<g stroke="none" font-family="monospace" text-anchor="middle"><text x="64" y="10" font-size="8" font-weight="bold">Scanning FDX-B</text><text x="64" y="20" font-size="6">12s  continuous</text><text x="64" y="50" font-size="5.5">Hold still 3s. Very close range.</text><text x="19" y="61" font-size="6">Cancel</text><text x="107" y="61" font-size="6">Restart</text></g>
+<rect x="47" y="24" width="34" height="16" rx="7" fill="none"/><path d="M55 25v14m18-14v14M40 27v10m-4-11v12m-4-13v14m56-12v10m4-11v12m4-13v14" fill="none"/>
+</g>
+<g transform="translate(300 38) scale(2)" fill="#111" stroke="#111">
+<rect width="128" height="64" rx="2" fill="#e6e7c6"/>
+<g stroke="none" font-family="monospace" text-anchor="middle"><text x="64" y="11" font-size="8" font-weight="bold">FDX-B detected</text><text x="64" y="27" font-size="7">985000000000123</text><text x="64" y="39" font-size="6">Manufacturer code 985</text><text x="64" y="49" font-size="5.5">Saved to SD. Right: actions</text><text x="21" y="61" font-size="6">Restart</text><text x="107" y="61" font-size="6">Actions</text></g>
+</g>
+<g transform="translate(580 38) scale(2)" fill="#111" stroke="#111">
+<rect width="128" height="64" rx="2" fill="#e6e7c6"/>
+<g stroke="none" font-family="monospace"><text x="64" y="10" font-size="8" text-anchor="middle" font-weight="bold">Detected chip</text><rect x="2" y="15" width="124" height="11" rx="2" fill="#111"/><text x="6" y="23" font-size="6" fill="#e6e7c6">Details / raw data</text><text x="6" y="35" font-size="6">AAHA lookup URL</text><text x="6" y="47" font-size="6">Save / open pet profile</text><text x="6" y="59" font-size="6">Scan again</text></g>
+</g>
+<text x="20" y="191" font-family="monospace" font-size="12" fill="#444">Illustrations, not hardware screenshots. Animation is activity, not signal strength.</text>
+</svg>
