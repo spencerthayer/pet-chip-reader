@@ -9,6 +9,12 @@
 
 Back up the app's SD data before firmware changes, deleting the app's data directory or replacing the microSD card. Names, notes and chip IDs are local personal data. Exports are plaintext and should be shared only with permission.
 
+## Momentum main-menu shortcut
+
+Open **Momentum > Interface > Mainmenu > Add Item > External App**, select **Tools > Pet Chip Reader**, then back out to save. This adds a shortcut alongside Apps, Sub-GHz and RFID without moving the FAP or modifying firmware. Existing menu items remain in place. Firmware-only/official menu customization may differ.
+
+Momentum stores this customization in `/int/.mainmenu_apps.txt`; use its UI rather than replacing the file with a guessed list of defaults. Keep the FAP at `/ext/apps/Tools/pet_chip_reader.fap` so subsequent updates preserve the shortcut.
+
 ## Rebuild the pinned release
 
 Use macOS or Linux with Python 3.9 or newer, `venv`, Internet access and the usual platform archive tools. Windows users can use Ubuntu in WSL. Python 3.11 is selected in CI.

@@ -72,6 +72,8 @@ typedef struct {
     PetScannerSettings scanner_settings;
     PetScannerStatus scanner_status;
     bool scanner_settings_locked;
+    const NotificationSequence* scan_led;
+    uint32_t scan_led_hz;
     bool scan_cancelled;
     bool scan_diagnostics;
     bool scan_attempted;
@@ -233,12 +235,36 @@ static bool save_scanner_settings(PetApp* app) {
     return ok;
 }
 
+static void stop_scan_led(PetApp* app) {
+    if(app->scan_led) notification_message(app->notifications, &sequence_blink_stop);
+    app->scan_led = NULL;
+    app->scan_led_hz = 0;
+}
+
+static void update_scan_led(PetApp* app) {
+    const PetScannerStatus* status = &app->scanner_status;
+    if(!app->db->settings[PetLed] ||
+       (status->state != PetScannerStarting && status->state != PetScannerReading)) {
+        stop_scan_led(app);
+        return;
+    }
+    if(app->scan_led && app->scan_led_hz != status->requested_hz) stop_scan_led(app);
+    const NotificationSequence* sequence = status->frame_sensed ? &sequence_blink_start_green :
+        status->signal_sensed ? &sequence_blink_start_yellow : &sequence_blink_start_blue;
+    if(app->scan_led != sequence) {
+        notification_message(app->notifications, sequence);
+        app->scan_led = sequence;
+    }
+    app->scan_led_hz = status->requested_hz;
+}
+
 static void stop_worker(PetApp* app) {
     pet_scanner_get_status(app->worker, &app->scanner_status);
     if(app->scanner_status.state == PetScannerStarting ||
        app->scanner_status.state == PetScannerReading ||
        app->scanner_status.state == PetScannerSwitching) app->scan_cancelled = true;
     pet_scanner_stop(app->worker);
+    stop_scan_led(app);
     pet_scanner_get_status(app->worker, &app->scanner_status);
 }
 static const NotificationSequence result_tone = {
@@ -354,6 +380,7 @@ static void start_scan(PetApp* app, bool manual) {
         return;
     }
     pet_scanner_get_status(app->worker, &app->scanner_status);
+    update_scan_led(app);
     app->page = PageScan;
     with_view_model(app->scan_view, ScanModel * model, {
         model->seconds = 0; model->frame = 0; model->continuous = app->db->settings[PetContinuous];
@@ -819,6 +846,7 @@ static void tick_callback(void* context) {
     }
     if(app->scan.state == PetScanning) {
         pet_scanner_get_status(app->worker, &app->scanner_status);
+        update_scan_led(app);
         if(app->scanner_status.state == PetScannerError) {
             stop_worker(app);
             pet_scan_cancel(&app->scan);
@@ -898,7 +926,7 @@ int32_t pet_chip_reader_app(void* argument) {
     pet_scanner_free(app->worker);
     if(app->dict) protocol_dict_free(app->dict);
     furi_string_free(app->content);
-    /* All notification sequences are bounded; drain before closing the service record. */
+    /* Drain bounded result sequences and scan-blink cleanup before closing the record. */
     notification_message_block(app->notifications, &sequence_empty);
     furi_record_close(RECORD_NOTIFICATION); furi_record_close(RECORD_STORAGE); furi_record_close(RECORD_GUI);
     free(app->db); free(app);

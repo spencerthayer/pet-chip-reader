@@ -46,6 +46,8 @@ typedef struct {
     uint32_t overruns;
     char error[80];
     bool cleanup_complete;
+    bool signal_sensed; /* Qualified pulse/period activity, not a decoded chip. */
+    bool frame_sensed; /* First valid frame, before repeated-frame validation. */
     PetScannerState state;
 } PetScannerStatus;
 

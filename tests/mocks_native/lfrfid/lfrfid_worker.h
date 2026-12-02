@@ -2,7 +2,15 @@
 #include <toolbox/protocols/protocol_dict.h>
 typedef struct LFRFIDWorker LFRFIDWorker;
 typedef enum {LFRFIDWorkerReadTypeASKOnly} LFRFIDWorkerReadType;
-typedef enum {LFRFIDWorkerReadDone} LFRFIDWorkerReadResult;
+typedef enum {
+    LFRFIDWorkerReadSenseStart,
+    LFRFIDWorkerReadSenseEnd,
+    LFRFIDWorkerReadSenseCardStart,
+    LFRFIDWorkerReadSenseCardEnd,
+    LFRFIDWorkerReadStartASK,
+    LFRFIDWorkerReadStartPSK,
+    LFRFIDWorkerReadDone,
+} LFRFIDWorkerReadResult;
 typedef void (*LFRFIDWorkerReadCallback)(LFRFIDWorkerReadResult, ProtocolId, void*);
 LFRFIDWorker* lfrfid_worker_alloc(ProtocolDict* dict);
 void lfrfid_worker_free(LFRFIDWorker* worker);

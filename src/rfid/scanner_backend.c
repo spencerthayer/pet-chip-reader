@@ -12,6 +12,7 @@
 #define PET_FDXB_BYTES 11u
 #define PET_STABILIZE_MS 450u
 #define PET_DROP_MS 50u
+#define PET_SIGNAL_PAIRS 64u
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "Capture needs lock-free word atomics");
 
@@ -45,6 +46,9 @@ struct PetScanner {
     bool claim_owned;
     bool last_valid;
     uint32_t matches;
+    uint64_t signal_pulse;
+    uint64_t signal_period;
+    uint32_t signal_pairs;
     uint8_t last_data[PET_FDXB_BYTES];
 };
 
@@ -112,9 +116,20 @@ static bool delay(PetScanner* scanner, uint32_t milliseconds) {
     return !interrupted(scanner);
 }
 
+static void reset_feedback(PetScanner* scanner) {
+    scanner->signal_pulse = 0;
+    scanner->signal_period = 0;
+    scanner->signal_pairs = 0;
+    lock(scanner);
+    scanner->status.signal_sensed = false;
+    scanner->status.frame_sensed = false;
+    unlock(scanner);
+}
+
 static void reset_decode(PetScanner* scanner) {
     scanner->last_valid = false;
     scanner->matches = 0;
+    reset_feedback(scanner);
     protocol_dict_decoders_start(scanner->dict);
 }
 
@@ -168,6 +183,7 @@ static void native_stop(PetScanner* scanner) {
         furi_hal_rfid_pins_reset();
         scanner->carrier_owned = false;
     }
+    reset_feedback(scanner);
 }
 
 static bool native_start(PetScanner* scanner, uint32_t hz) {
@@ -214,6 +230,17 @@ static bool native_start(PetScanner* scanner, uint32_t hz) {
 }
 
 static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
+    scanner->signal_pulse += pair->pulse;
+    scanner->signal_period += pair->period;
+    if(++scanner->signal_pairs == PET_SIGNAL_PAIRS) {
+        float ratio = (float)scanner->signal_pulse / (float)scanner->signal_period;
+        lock(scanner);
+        scanner->status.signal_sensed = ratio > 0.2f && ratio < 0.8f;
+        unlock(scanner);
+        scanner->signal_pulse = 0;
+        scanner->signal_period = 0;
+        scanner->signal_pairs = 0;
+    }
     ProtocolId protocol = protocol_dict_decoders_feed_by_id(scanner->dict, 0, true, pair->pulse);
     if(protocol == PROTOCOL_NO) {
         protocol = protocol_dict_decoders_feed_by_id(
@@ -225,6 +252,7 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
     protocol_dict_get_data(scanner->dict, 0, data, sizeof(data));
     lock(scanner);
     scanner->status.decoder_events++;
+    scanner->status.frame_sensed = true;
     unlock(scanner);
     if(scanner->last_valid && memcmp(scanner->last_data, data, sizeof(data)) == 0) {
         scanner->matches++;
@@ -285,9 +313,27 @@ static bool native_run(PetScanner* scanner) {
 
 static void firmware_callback(LFRFIDWorkerReadResult result, ProtocolId protocol, void* context) {
     PetScanner* scanner = context;
-    if(result == LFRFIDWorkerReadDone && protocol == 0) {
-        scanner->detected_ms = now_ms() - scanner->started_ms;
-        atomic_store_explicit(&scanner->firmware_result, protocol, memory_order_release);
+    switch(result) {
+    case LFRFIDWorkerReadSenseStart:
+    case LFRFIDWorkerReadSenseEnd:
+        lock(scanner);
+        scanner->status.signal_sensed = result == LFRFIDWorkerReadSenseStart;
+        unlock(scanner);
+        break;
+    case LFRFIDWorkerReadSenseCardStart:
+    case LFRFIDWorkerReadSenseCardEnd:
+        lock(scanner);
+        scanner->status.frame_sensed = result == LFRFIDWorkerReadSenseCardStart;
+        unlock(scanner);
+        break;
+    case LFRFIDWorkerReadDone:
+        if(protocol == 0) {
+            scanner->detected_ms = now_ms() - scanner->started_ms;
+            atomic_store_explicit(&scanner->firmware_result, protocol, memory_order_release);
+        }
+        break;
+    default:
+        break;
     }
 }
 

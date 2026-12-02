@@ -10,6 +10,8 @@ Home offers **Scan FDX-B**, **Pet profiles**, **Scan history**, **Settings**, an
 
 During scanning, animation and elapsed seconds show activity. The active backend and requested carrier are displayed, not a proximity meter. Hold close and still. Left cancels; Right restarts; Back also cancels. Continuous mode has no total timeout; disabling it selects a 30-second attempt. Automatic frequency switching has a separate dwell timer and tears down acquisition/carrier between sessions.
 
+With LED enabled, scanning blinks blue. Yellow marks firmware-style qualifying signal activity, which can be noise and is not a decoded chip or a proximity measurement. Green indicates a CRC/control-valid frame progressing through repeated-frame validation; a completed read also gets the bounded green success flash. Signal/frame indicators come from the scanner, not elapsed time or capture counts alone. Cancellation, errors, switching and exit stop the app-owned blink. Vibration and sound remain independent.
+
 A validated result shows the chip ID (or the configured hidden-ID label), allocation information and actions. A saved pet name can replace the result heading. Left restarts; Right opens Actions. Actions includes details/raw data, the AAHA URL, save/open profile and scan again. When auto resume is on, open Actions within the three-second result interval to stop automatic scanning.
 
 Details scroll through decoded fields, raw bytes and saved profile dates/notes. Temperature is shown only if recognized by the firmware and applicable to the tag. Lookup displays an offline URL and the chip ID for manual use on a phone or computer. It does not send the ID anywhere.

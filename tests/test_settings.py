@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the app's actual settings callbacks against a relocating SDK-list model."""
+"""Execute production settings and scan-LED helpers against SDK service models."""
 import os
 from pathlib import Path
 import re
@@ -22,8 +22,11 @@ def run():
             end += 1
         return source[match.start():end]
 
-    callbacks = "\n".join(function(name) for name in ("setting_changed", "settings_enter", "show_settings", "find_fdxb_protocol"))
+    callbacks = "\n".join(function(name) for name in (
+        "setting_changed", "settings_enter", "show_settings", "find_fdxb_protocol",
+        "stop_scan_led", "update_scan_led", "stop_worker", "notify_result"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
+    tone = re.search(r"static const NotificationSequence result_tone = \{.*?\};", source, re.S).group()
     harness = r'''
 #include "pet_core.h"
 #include <assert.h>
@@ -36,12 +39,42 @@ enum {ScannerBackend, ScannerCarrier, ScannerAutomatic, ScannerDwell, ScannerDia
 enum {PetScannerFirmware, PetScannerNativeFDXB, PetScannerNativeStandard, PetScannerAutomatic};
 enum {PageSettings, ViewSettings, EventSettingBase=400, EventScannerSettingBase=500,
       EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear};
+typedef int NotificationMessage;
+typedef const NotificationMessage* NotificationSequence[8];
+static const NotificationMessage message_note_c5=1, message_delay_100=2, message_sound_off=3;
+static const NotificationSequence sequence_blink_start_blue={0}, sequence_blink_start_yellow={0},
+    sequence_blink_start_green={0}, sequence_blink_stop={0}, sequence_blink_green_100={0},
+    sequence_single_vibro={0};
+enum {PetScannerIdle,PetScannerStarting,PetScannerReading,PetScannerSwitching,PetScannerDetected,
+      PetScannerTimedOut,PetScannerStopped,PetScannerError};
+typedef struct {
+    unsigned state;
+    uint32_t requested_hz, acquisition_events;
+    bool signal_sensed, frame_sensed;
+} PetScannerStatus;
+typedef struct { PetScannerStatus status; unsigned stops; } PetScanner;
+static const NotificationSequence* notifications[128];
+static unsigned notification_count;
+static PetScanner* notification_worker;
+static void notification_message(void* service,const NotificationSequence* sequence) {
+    (void)service;
+    assert(notification_count<128);
+    if(sequence==&sequence_blink_green_100) assert(notification_worker->status.state==PetScannerStopped);
+    notifications[notification_count++]=sequence;
+}
+static void pet_scanner_get_status(PetScanner* worker,PetScannerStatus* status) { *status=worker->status; }
+static void pet_scanner_stop(PetScanner* worker) {
+    ++worker->stops; worker->status.state=PetScannerStopped;
+    worker->status.signal_sensed=false; worker->status.frame_sensed=false;
+}
 typedef struct VariableItem VariableItem;
 struct VariableItem { uint8_t value, count; void* context; void (*changed)(VariableItem*); const char* text; };
 typedef struct { VariableItem* items; unsigned count; void (*enter)(void*,uint32_t); void* context; } VariableItemList;
 typedef struct { VariableItemList* settings; VariableItem* setting_items[PET_SETTINGS_COUNT];
     VariableItem* scanner_items[ScannerSettingCount]; PetDatabase* db;
-    PetScannerSettings scanner_settings; void* dispatcher; int page; uint32_t event; } PetApp;
+    PetScannerSettings scanner_settings; void* dispatcher; int page; uint32_t event;
+    void* notifications; const NotificationSequence* scan_led; uint32_t scan_led_hz;
+    PetScanner* worker; PetScannerStatus scanner_status; bool scan_cancelled; } PetApp;
 static void send_event(void* context, uint32_t event) { ((PetApp*)context)->event=event; }
 static void* variable_item_get_context(VariableItem* item) { return item->context; }
 static uint8_t variable_item_get_current_value_index(VariableItem* item) { return item->value; }
@@ -89,13 +122,72 @@ int main(void) {
         const uint32_t actions[]={EventDiagnostics,EventDiagnosticExport,EventExport,EventClear};
         for(unsigned i=0;i<4;++i) { app.event=0; list.enter(list.context,PET_SETTINGS_COUNT+ScannerSettingCount+i); assert(app.event==actions[i]); }
     }
+    PetScanner worker={.status={.state=PetScannerReading,.requested_hz=134200}};
+    app.worker=&worker; notification_worker=&worker; app.scanner_status=worker.status;
+    db->settings[PetLed]=0; db->settings[PetVibration]=0; db->settings[PetSound]=0;
+    update_scan_led(&app);
+    app.scanner_status.signal_sensed=true; update_scan_led(&app);
+    app.scanner_status.frame_sensed=true; update_scan_led(&app);
+    stop_worker(&app); notify_result(&app);
+    assert(notification_count==0 && !app.scan_led);
+
+    db->settings[PetLed]=1;
+    worker.status=(PetScannerStatus){.state=PetScannerStarting,.requested_hz=134200};
+    app.scanner_status=worker.status; update_scan_led(&app);
+    assert(notification_count==1 && notifications[0]==&sequence_blink_start_blue);
+    app.scanner_status.state=PetScannerReading;
+    app.scanner_status.acquisition_events=10000;
+    for(unsigned i=0;i<10;++i) update_scan_led(&app);
+    assert(notification_count==1); /* Captured edges alone do not qualify a signal. */
+    app.scanner_status.signal_sensed=true; update_scan_led(&app);
+    assert(notification_count==2 && notifications[1]==&sequence_blink_start_yellow);
+    app.scanner_status.frame_sensed=true; update_scan_led(&app);
+    assert(notification_count==3 && notifications[2]==&sequence_blink_start_green);
+    app.scanner_status.signal_sensed=false;
+    for(unsigned i=0;i<10;++i) update_scan_led(&app);
+    assert(notification_count==3); /* Frame progress takes priority over signal changes. */
+    app.scanner_status.frame_sensed=false; update_scan_led(&app);
+    assert(notification_count==4 && notifications[3]==&sequence_blink_start_blue);
+
+    app.scanner_status.requested_hz=125000; update_scan_led(&app);
+    assert(notification_count==6 && notifications[4]==&sequence_blink_stop &&
+           notifications[5]==&sequence_blink_start_blue);
+    app.scanner_status.state=PetScannerSwitching; update_scan_led(&app);
+    assert(notification_count==7 && notifications[6]==&sequence_blink_stop);
+    update_scan_led(&app); assert(notification_count==7);
+
+    const unsigned terminal_states[]={PetScannerIdle,PetScannerDetected,PetScannerTimedOut,
+        PetScannerStopped,PetScannerError};
+    for(unsigned i=0;i<sizeof(terminal_states)/sizeof(terminal_states[0]);++i) {
+        app.scanner_status=(PetScannerStatus){.state=PetScannerReading};
+        update_scan_led(&app);
+        unsigned before=notification_count;
+        app.scanner_status.state=terminal_states[i]; update_scan_led(&app);
+        assert(notification_count==before+1 && notifications[before]==&sequence_blink_stop);
+        update_scan_led(&app); assert(notification_count==before+1);
+    }
+    app.scanner_status.state=PetScannerReading; update_scan_led(&app);
+    unsigned before=notification_count;
+    db->settings[PetLed]=0; update_scan_led(&app);
+    assert(notification_count==before+1 && notifications[before]==&sequence_blink_stop);
+    update_scan_led(&app); notify_result(&app); assert(notification_count==before+1);
+
+    db->settings[PetLed]=1;
+    worker.status.state=PetScannerReading; app.scanner_status=worker.status;
+    update_scan_led(&app); before=notification_count;
+    stop_worker(&app);
+    assert(notification_count==before+1 && notifications[before]==&sequence_blink_stop);
+    assert(!app.scan_led && app.scan_cancelled && worker.status.state==PetScannerStopped);
+    stop_worker(&app); assert(notification_count==before+1);
+    before=notification_count; notify_result(&app);
+    assert(notification_count==before+1 && notifications[before]==&sequence_blink_green_100);
     variable_item_list_reset(&list); free(db);
-    puts("settings: all toggle values, OK cycling, action rows and relocated/rebuilt lists passed");
+    puts("settings: toggles, cycling, actions, relocated lists; scan LEDs: settings gate, signal/frame priority, transitions, cleanup and bounded success passed");
 }
 '''
     with tempfile.TemporaryDirectory(prefix="pet-settings-") as directory:
         path = Path(directory)
-        (path / "settings.c").write_text(harness + labels + callbacks + tests)
+        (path / "settings.c").write_text(harness + labels + tone + callbacks + tests)
         subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
                         "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g",
                         "-I", str(root / "src"), str(root / "src/pet_core.c"),
