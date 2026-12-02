@@ -18,14 +18,14 @@ Details scroll through decoded fields, raw bytes and saved profile dates/notes. 
 
 Pet profiles opens saved names or IDs. A profile offers details, name editing, notes editing, lookup and confirmed deletion. Deleting a profile also deletes its saved scan observations. Scan history lists recent saved IDs newest first; select an observation for its details and date.
 
-Settings uses Left/Right to switch values and OK for action rows. Original switches are saved with the local database; scanner configuration is saved separately:
+Settings uses Left/Right to change values; OK cycles a setting or activates an action row. Original switches are saved with the local database; scanner configuration is saved separately. Sound defaults on for new settings; existing saved preferences are retained:
 
 | Option | Default | Effect |
 | --- | --- | --- |
 | Continuous scan | On | Scan until a validated result or cancellation. Off uses a 30-second attempt. |
 | Auto resume | Off | Restart scanning three seconds after a result. |
 | Suppress duplicates | On | Suppress repeat detection of the last ID during automatic rescans. |
-| Vibration / Sound / LED | On / Off / On | Independent detection notification switches. |
+| Vibration / Sound / LED | On / On / On | Independent detection notification switches. |
 | Auto save scans | On | Save profiles and history on detection. |
 | Show full ID | On | Show full identifier on the result/details screens. |
 | Show decoded fields | On | Show allocation, flags and applicable temperature details. |

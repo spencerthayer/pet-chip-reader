@@ -42,7 +42,6 @@ void pet_database_init(PetDatabase* db) {
     memset(db, 0, sizeof(*db));
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) db->settings[i] = true;
     db->settings[PetAutoResume] = false;
-    db->settings[PetSound] = false;
 }
 
 static bool same_id(const uint8_t* a, const uint8_t* b) {

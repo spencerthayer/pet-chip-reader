@@ -329,6 +329,10 @@ static bool scan_input(InputEvent* input, void* context) {
 }
 static void start_scan(PetApp* app, bool manual) {
     stop_worker(app);
+    if(!app->worker) {
+        show_message(app, "Firmware FDX-B decoder unavailable or incompatible. Use the documented Momentum firmware/SDK.", PageHome);
+        return;
+    }
     app->scan_cancelled = false;
     app->scan_diagnostics = app->scanner_settings.diagnostics;
     app->scan_attempted = true;
@@ -466,7 +470,12 @@ static void setting_changed(VariableItem* item) {
 }
 static void settings_enter(void* context, uint32_t index) {
     const uint32_t first = PET_SETTINGS_COUNT + ScannerSettingCount;
-    if(index == first) send_event(context, EventDiagnostics);
+    if(index < first) {
+        VariableItem* item = variable_item_list_get(((PetApp*)context)->settings, index);
+        uint8_t count = index == PET_SETTINGS_COUNT + ScannerDwell ? 3 : 2;
+        variable_item_set_current_value_index(item, (variable_item_get_current_value_index(item) + 1) % count);
+        setting_changed(item);
+    } else if(index == first) send_event(context, EventDiagnostics);
     else if(index == first + 1) send_event(context, EventDiagnosticExport);
     else if(index == first + 2) send_event(context, EventExport);
     else if(index == first + 3) send_event(context, EventClear);
@@ -476,7 +485,6 @@ static void show_settings(PetApp* app) {
     variable_item_list_reset(app->settings);
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) {
         VariableItem* item = variable_item_list_add(app->settings, setting_names[i], 2, setting_changed, app);
-        app->setting_items[i] = item;
         variable_item_set_current_value_index(item, app->db->settings[i]);
         variable_item_set_current_value_text(item, app->db->settings[i] ? "On" : "Off");
     }
@@ -499,7 +507,6 @@ static void show_settings(PetApp* app) {
     };
     for(unsigned i = 0; i < ScannerSettingCount; ++i) {
         VariableItem* item = variable_item_list_add(app->settings, names[i], counts[i], setting_changed, app);
-        app->scanner_items[i] = item;
         variable_item_set_current_value_index(item, indices[i]);
         variable_item_set_current_value_text(item, values[i]);
     }
@@ -507,6 +514,11 @@ static void show_settings(PetApp* app) {
     variable_item_list_add(app->settings, "Export scan diagnostics", 1, NULL, app);
     variable_item_list_add(app->settings, "Export history", 1, NULL, app);
     variable_item_list_add(app->settings, "Clear scan history", 1, NULL, app);
+    /* SDK items live in a growable array. Cache pointers only after every append. */
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i)
+        app->setting_items[i] = variable_item_list_get(app->settings, i);
+    for(unsigned i = 0; i < ScannerSettingCount; ++i)
+        app->scanner_items[i] = variable_item_list_get(app->settings, PET_SETTINGS_COUNT + i);
     variable_item_list_set_enter_callback(app->settings, settings_enter, app);
     view_dispatcher_switch_to_view(app->dispatcher, ViewSettings);
 }
@@ -660,7 +672,11 @@ static bool custom_callback(void* context, uint32_t event) {
         else if(i == ScannerDwell) app->scanner_settings.dwell_seconds = (value + 1) * 5;
         else app->scanner_settings.diagnostics = value != 0;
         if(!save_scanner_settings(app)) show_message(app, app->status, PageSettings);
-        else show_settings(app);
+        else {
+            uint8_t selected = variable_item_list_get_selected_item_index(app->settings);
+            show_settings(app);
+            variable_item_list_set_selected_item(app->settings, selected);
+        }
         return true;
     }
     if(event >= EventSettingBase && event < EventSettingBase + PET_SETTINGS_COUNT) {
@@ -830,6 +846,17 @@ static void tick_callback(void* context) {
     }
 }
 
+static const ProtocolBase* find_fdxb_protocol(const ProtocolBase* const* table, size_t count) {
+    /* Enum positions can change without an API-major bump. Search supported tables by name. */
+    for(size_t i = 0; i < count; ++i) {
+        const ProtocolBase* protocol = table[i];
+        if(protocol && strcmp(protocol->name, "FDX-B") == 0 &&
+           protocol->data_size == PET_RAW_SIZE && protocol->validate_count &&
+           (protocol->features & LFRFIDFeatureASK)) return protocol;
+    }
+    return NULL;
+}
+
 int32_t pet_chip_reader_app(void* argument) {
     UNUSED(argument);
     PetApp* app = calloc(1, sizeof(PetApp));
@@ -843,9 +870,9 @@ int32_t pet_chip_reader_app(void* argument) {
     app->settings = variable_item_list_alloc(); app->input = text_input_alloc(); app->text = text_box_alloc();
     app->content = furi_string_alloc();
     /* Borrow the firmware descriptor. Dictionary-local protocol 0 is FDX-B only. */
-    const ProtocolBase* protocols[] = { lfrfid_protocols[LFRFIDProtocolFDXB] };
-    app->dict = protocol_dict_alloc(protocols, 1);
-    app->worker = pet_scanner_alloc(app->dict);
+    const ProtocolBase* protocols[] = { find_fdxb_protocol(lfrfid_protocols, LFRFIDProtocolMax) };
+    app->dict = protocols[0] ? protocol_dict_alloc(protocols, 1) : NULL;
+    app->worker = app->dict ? pet_scanner_alloc(app->dict) : NULL;
     app->scan_view = view_alloc();
     view_set_context(app->scan_view, app);
     view_allocate_model(app->scan_view, ViewModelTypeLocking, sizeof(ScanModel));
@@ -868,7 +895,8 @@ int32_t pet_chip_reader_app(void* argument) {
     view_dispatcher_free(app->dispatcher);
     view_free(app->scan_view); submenu_free(app->menu); widget_free(app->widget);
     variable_item_list_free(app->settings); text_input_free(app->input); text_box_free(app->text);
-    pet_scanner_free(app->worker); protocol_dict_free(app->dict);
+    pet_scanner_free(app->worker);
+    if(app->dict) protocol_dict_free(app->dict);
     furi_string_free(app->content);
     /* All notification sequences are bounded; drain before closing the service record. */
     notification_message_block(app->notifications, &sequence_empty);

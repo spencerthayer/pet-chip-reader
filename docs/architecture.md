@@ -2,7 +2,7 @@
 
 ## Firmware boundary
 
-`src/pet_chip_reader.c` is a native C external application using public GUI, storage and notification services. `src/rfid/` contains the scanner backend boundary, application-owned carrier/acquisition worker and retained firmware worker. The app borrows `lfrfid_protocols[LFRFIDProtocolFDXB]` into a one-protocol `ProtocolDict`; dictionary-local protocol index zero is FDX-B for both backends.
+`src/pet_chip_reader.c` is a native C external application using public GUI, storage and notification services. `src/rfid/` contains the scanner backend boundary, application-owned carrier/acquisition worker and retained firmware worker. The app locates the exported firmware descriptor named `FDX-B`, verifies its data size/ASK/repeat metadata, and borrows it into a one-protocol `ProtocolDict`; dictionary-local index zero is FDX-B for both backends. Numeric firmware protocol enum positions are not assumed stable across Momentum builds.
 
 ```text
                        PetScanner (one active backend)

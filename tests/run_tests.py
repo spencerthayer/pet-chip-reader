@@ -39,3 +39,4 @@ print("exports: independent CSV/JSON parsing and zero-preserving identifiers pas
 # The default mode uses HAL mocks only. Supplying the research checkout additionally
 # exercises the unmodified pinned firmware decoder with synthetic capture timings.
 runpy.run_path(str(root / "tests/test_native.py"))["run"](os.environ.get("PET_FIRMWARE_REPO"))
+runpy.run_path(str(root / "tests/test_settings.py"))["run"]()

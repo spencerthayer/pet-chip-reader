@@ -136,12 +136,13 @@ static void test_scanner_settings(void) {
     repair_crc(legacy, sizeof(legacy));
     PetDatabase* db = malloc(sizeof(*db));
     assert(pet_store_decode(db, legacy, sizeof(legacy)));
+    assert(!db->settings[PetSound]); /* Preserve explicitly saved legacy preference. */
     uint8_t encoded[24];
     assert(pet_store_encode(db, encoded, sizeof(encoded)) == sizeof(legacy));
     assert(!memcmp(encoded, legacy, sizeof(legacy)));
     pet_database_init(db);
     assert(pet_store_encode(db, encoded, sizeof(encoded)) == sizeof(legacy));
-    assert(!memcmp(encoded, legacy, sizeof(legacy)));
+    assert(pet_store_decode(db, encoded, sizeof(encoded)) && db->settings[PetSound]);
     free(db);
 }
 
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
     assert(!strcmp(tag.id, "985000000000123"));
     PetDatabase* db = malloc(sizeof(*db)); PetDatabase* loaded = malloc(sizeof(*loaded));
     pet_database_init(db);
+    assert(db->settings[PetSound]);
     assert(pet_record(db, raw, 0));
     assert(db->profiles[0].first == 0 && db->profiles[0].last == 0);
     raw[8] = 0x42;
@@ -183,6 +185,19 @@ int main(int argc, char** argv) {
     assert(loaded->profile_count == 1 && !strcmp(loaded->profiles[0].name, db->profiles[0].name));
     assert(!memcmp(loaded->history[3].raw, raw, PET_RAW_SIZE));
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) assert(db->settings[i] == loaded->settings[i]);
+    /* Persist both values of every toggle without changing profiles/history. */
+    for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) {
+        bool original = db->settings[i];
+        for(unsigned value = 0; value < 2; ++value) {
+            db->settings[i] = value;
+            size = pet_store_encode(db, bytes, PET_STORE_MAX);
+            assert(size && pet_store_decode(loaded, bytes, size));
+            assert(loaded->settings[i] == (bool)value);
+            assert(loaded->profile_count == db->profile_count && loaded->history_count == db->history_count);
+        }
+        db->settings[i] = original;
+    }
+    size = pet_store_encode(db, bytes, PET_STORE_MAX);
     assert(!pet_store_encode(db, bytes, 8));
     for(size_t length = 0; length < size; ++length) assert(!pet_store_decode(loaded, bytes, length));
     for(size_t offset = 0; offset < size; ++offset) {

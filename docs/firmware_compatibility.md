@@ -27,10 +27,14 @@ The immutable SDK digest is checked before deployment. A release tag alone is no
 
 The official release comparison used firmware commit [`9e810dc399e027e48ce07751df72168abbb19065`](https://github.com/flipperdevices/flipperzero-firmware/tree/9e810dc399e027e48ce07751df72168abbb19065) and [official 1.5.1 f7 SDK](https://update.flipperzero.one/builds/firmware/1.5.1/flipper-z-f7-sdk-1.5.1.zip), SHA256 `dfde39df32ba8a9789b26afc1d702579ad8399a1c285770637cfe3287b2e2ffe`. The public release [update index](https://update.flipperzero.one/firmware/directory.json) supplied that digest. That SDK was kept separate from the packaged Momentum build.
 
-The app imports exported public APIs, not private addresses or application structures. The native worker adapts the firmware read pipeline's timing/filtering/validation behavior with attribution; it does not copy or replace the FDX-B decoder. See [SDK exports](sdk_exports.md) and [carrier details](carrier_control.md). Protocol descriptor indices are resolved by each SDK's headers at compile time. Export presence is necessary but does not prove RF performance or binary compatibility across firmware families.
+The app imports exported public APIs, not private addresses or application structures. The native worker adapts the firmware read pipeline's timing/filtering/validation behavior with attribution; it does not copy or replace the FDX-B decoder. See [SDK exports](sdk_exports.md) and [carrier details](carrier_control.md). FDX-B is selected by descriptor name within the supported table bounds, not by assuming the SDK enum index matches the runtime firmware. Export presence alone does not prove RF performance or binary compatibility across firmware families.
 
 ## Why a single FAP is not universal
 
 The FAP embeds its target/API metadata. The loader checks the major API and resolves imported symbols. Official API 88 and Momentum API 87 need different builds even though their public source-level worker interfaces overlap. Future releases may change exports, ABI, protocol rendering or hardware behavior. Matching a major API alone is not a hardware test or a guarantee that every required symbol is present.
 
 For another firmware, use its exact SDK and strict import checking, keep the output separate, and perform the [hardware acceptance checks](hardware_validation.md). Do not relabel the packaged Momentum FAP or disable the loader's checks. The project build script intentionally selects only the locked Momentum SDK.
+
+## Protocol-table compatibility
+
+Momentum development `d3f89dfe` inserted Indala224 before FDX-A/B without changing API 87.1. The release SDK's numeric FDX-B index therefore selects FDX-A on that device. The app now searches the exported descriptor table by the exact name `FDX-B` and verifies eleven-byte data, ASK capability and a nonzero repeat threshold. The search is bounded by the SDK's protocol count; the two supported inspected tables have at least that many entries. This is not a guarantee for arbitrary firmware with a smaller or incompatible table. A missing compatible descriptor produces an explicit error instead of starting an unrelated decoder.

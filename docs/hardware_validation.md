@@ -1,6 +1,19 @@
 # Hardware validation
 
-**Not tested on physical hardware.** No Flipper Zero, reference chip or animal was available during development. Compilation and host tests cannot validate RF range, power, responsiveness on the device, notification output or SD-card fault behavior.
+**RF carrier generation and physical transponder detection remain unverified.** On a connected Flipper running Momentum API 87.1, USB framebuffer inspection confirmed Sound changing Off/On with Left and OK, and scanner dwell changing 5/10 seconds while retaining selection. The updated FAP was installed with checksum readback. These UI checks do not validate carrier frequency, range, notification audio, SD fault handling or chip detection. The RF comparison and broader acceptance checks below remain pending.
+
+## Connected-device no-tag smoke test
+
+On Momentum development `d3f89dfe`, API 87.1, the initial scan was blocked because the release SDK's FDX-B enum index selected FDX-A. Runtime descriptor-name selection corrected startup. The updated FAP passed checksum readback and the following no-tag tests through the actual device UI and exported diagnostics:
+
+| Mode | Scan duration | Capture events | Overruns | Frequency switches |
+| --- | --- | --- | --- | --- |
+| Firmware compatibility 125 kHz | 22342 ms | Not exposed | Not exposed | 0 |
+| Native 125000 Hz | 23578 ms | 86906 | 0 | 0 |
+| Native 134200 Hz request, after manual restart | 6721 ms | 36222 | 0 | 0 |
+| Automatic, five-second dwell | 12637 ms | 21309 | 0 | 2 |
+
+All four runs reported no initialization/acquisition error and complete cleanup after cancellation. A further native start/cancel/exit returned the device loader to no application running. **No transponder was present**: decoder events and validated detections remained zero. Capture events may be noise and do not prove tag reception, antenna field amplitude or actual carrier frequency. Requested 134200 Hz calculated to 134453.782 Hz; no oscilloscope measurement was performed. This smoke test does not qualify native mode as a validated pet-chip reader or justify changing the firmware compatibility default.
 
 ## Equipment and safe setup
 
