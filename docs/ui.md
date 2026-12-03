@@ -34,10 +34,11 @@ Normal scans, including launch and automatic resume, keep the firmware 125 kHz r
 | Feedback | Meaning |
 | --- | --- |
 | Blue LED | Searching. |
-| Yellow LED | Coarse activity or a decoder-accepted frame, not a fully validated identity. Noise can trigger it; it is not a proximity measurement. |
+| Yellow LED | Coarse activity, possibly noise; no sound or proximity measurement. |
+| Orange pulses and quiet rapid beeps | Recent decoder-accepted frame: **hold still** for repeat validation. Not yet a confirmed identifier. |
 | Green LED, C5/E5/G5 melody, 250 ms vibration | An identifier passed repeated-frame validation. Independent app and system notification settings apply. |
 
-Raw activity does not beep or vibrate. Cancellation, error, switching and exit stop the app-owned scan blink.
+Raw activity does not beep or vibrate. Orange uses red 255 / green 48 / blue 0 for 100 ms pulses and an 880 Hz, 8%-volume, 25 ms chirp every 300 ms. Sound and LED settings work independently; system volume still applies. Feedback expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. No proximity, confidence or percentage-complete claim is made. Cancellation, error, switching and exit stop scan feedback; an already queued pulse/chirp finishes within its short sequence. Actual LED hue and sound level still need hardware review.
 
 The result shows the ID, allocation information and saved pet name when their display settings allow it. **OK (Details)** opens the four-item actions menu below, rather than jumping directly into raw fields. **Right (Scan)** scans again; **Back** returns home. Auto resume waits three seconds after a result; opening the actions menu cancels that pending restart.
 
@@ -94,7 +95,7 @@ Use **Left/Right** to change a value. **OK** cycles a setting or activates an ac
 | Auto resume | Off | Start another normal scan three seconds after a result. |
 | Suppress duplicates | On | Suppress the last ID during automatic rescans. Manual restart allows it again. |
 | Vibration | On | Enable detection vibration. |
-| Sound | On | Enable detection tones. |
+| Sound | On | Enable quiet orange hold-still chirps and green success tones. |
 | LED | On | Enable app LED feedback. |
 | Auto save scans | On | Save the detected pet profile and scan observation automatically. |
 | Show full ID | On | Show the complete ID on result, profile and Details screens. |

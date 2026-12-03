@@ -614,12 +614,19 @@ static void test_signal_feedback(void) {
     pet_scanner_free(scanner);
 
     reset(); scenario = ScenarioFirstFrame; scanner = allocate(&dict);
-    cfg = config(PetScannerNativeFDXB, 1000);
+    cfg = config(PetScannerNativeFDXB, 10000);
+    atomic_store(&ticks, UINT32_MAX - 500u);
     assert(pet_scanner_start(scanner, &cfg));
     s = await_feedback(scanner, 1);
     assert(s.state == PetScannerReading && s.frame_sensed && !s.signal_sensed);
     assert(s.decoder_events == 1 && !s.validated_detections);
     ProtocolId id; assert(!pet_scanner_take_result(scanner, &id));
+    atomic_fetch_add(&ticks, 1500u);
+    pet_scanner_get_status(scanner, &s);
+    assert(s.frame_sensed); /* Fresh feedback survives tick wrap; mock acquisition has already advanced time. */
+    atomic_fetch_add(&ticks, 500u);
+    pet_scanner_get_status(scanner, &s);
+    assert(!s.frame_sensed && s.decoder_events == 1 && !s.validated_detections);
     release_feedback(1);
     s = await_terminal(scanner);
     assert(s.state == PetScannerDetected && s.decoder_events == 4);

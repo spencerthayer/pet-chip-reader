@@ -40,7 +40,7 @@ A source-evident policy defect was corrected: repeated, differing valid frames c
 | Fully validated identifier |Accepted after unchanged repetition checks |Done callback |
 | RSSI / field amplitude / confidence |Unavailable |Unavailable |
 
-Coarse duty-ratio activity can occur on an empty desk. It is feedback, not a quality score, and never chooses a preferred configuration or extends dwell. Yellow activity LEDs may still respond to noise. Sound, vibration and green success feedback now require a complete accepted identifier. The firmware worker cannot reveal whether its later accepted frames are matching, so its first-frame extension is deliberately bounded rather than fabricated progress.
+Coarse duty-ratio activity can occur on an empty desk. It is feedback, not a quality score, and never chooses a preferred configuration or extends dwell. Yellow activity LEDs may still respond to noise and remain silent. A decoder-accepted frame triggers orange hold-still pulses and quiet rapid chirps, independently controlled by LED and Sound settings. This indication expires two seconds after the latest exported frame event; it is not a proximity estimate or confirmed identity. Green, the success melody and vibration still require a complete repeated-frame-validated identifier. The firmware worker exposes only its first accepted-frame event, so neither its hold-still feedback nor its dwell extension pretends to track later matching frames.
 
 ## Selection and dwell
 

@@ -83,6 +83,8 @@ typedef struct {
     bool learning_locked;
     const NotificationSequence* scan_led;
     uint32_t scan_led_hz;
+    bool frame_feedback_active;
+    uint32_t frame_feedback_ms;
     bool scan_cancelled;
     bool scan_diagnostics;
     bool scan_attempted;
@@ -305,21 +307,49 @@ static void stop_scan_led(PetApp* app) {
     app->scan_led_hz = 0;
 }
 
+static const NotificationMessage orange_red = {
+    .type = NotificationMessageTypeLedRed, .data.led.value = 255,
+};
+static const NotificationMessage orange_green = {
+    .type = NotificationMessageTypeLedGreen, .data.led.value = 48,
+};
+static const NotificationSequence scan_orange = {
+    &orange_red, &orange_green, &message_blue_0, &message_delay_100, NULL,
+};
+static const NotificationMessage frame_chirp = {
+    .type = NotificationMessageTypeSoundOn,
+    .data.sound = {.frequency = 880.0f, .volume = 0.08f},
+};
+static const NotificationSequence frame_tone = {
+    &frame_chirp, &message_delay_25, &message_sound_off, NULL,
+};
+
 static void update_scan_led(PetApp* app) {
     const PetScannerStatus* status = &app->scanner_status;
+    bool frame = status->state == PetScannerReading && status->frame_sensed;
+    uint32_t now = now_ms();
+    bool pulse = frame && (!app->frame_feedback_active ||
+        (uint32_t)(now - app->frame_feedback_ms) >= 300u);
+    app->frame_feedback_active = frame;
+    if(pulse) {
+        app->frame_feedback_ms = now;
+        if(app->db->settings[PetSound]) notification_message(app->notifications, &frame_tone);
+    }
     if(!app->db->settings[PetLed] ||
        (status->state != PetScannerStarting && status->state != PetScannerReading)) {
         stop_scan_led(app);
         return;
     }
     if(app->scan_led && app->scan_led_hz != status->requested_hz) stop_scan_led(app);
-    /* Partial frames are not a chip identification. Only notify_result may flash green. */
-    const NotificationSequence* sequence = (status->frame_sensed || status->signal_sensed) ?
-        &sequence_blink_start_yellow : &sequence_blink_start_blue;
+    /* Orange means recent decoder acceptance, not proximity or a complete ID. */
+    const NotificationSequence* sequence = frame ? &scan_orange :
+        status->signal_sensed ? &sequence_blink_start_yellow : &sequence_blink_start_blue;
     if(app->scan_led != sequence) {
-        notification_message(app->notifications, sequence);
+        if(frame || app->scan_led == &scan_orange) stop_scan_led(app);
         app->scan_led = sequence;
+        if(!frame) notification_message(app->notifications, sequence);
     }
+    if(frame && pulse) notification_message(app->notifications, &scan_orange);
     app->scan_led_hz = status->requested_hz;
 }
 
@@ -330,6 +360,7 @@ static void stop_worker(PetApp* app) {
        app->scanner_status.state == PetScannerSwitching) app->scan_cancelled = true;
     pet_scanner_stop(app->worker);
     stop_scan_led(app);
+    app->frame_feedback_active = false;
     pet_scanner_get_status(app->worker, &app->scanner_status);
     persist_diagnostics(app);
 }

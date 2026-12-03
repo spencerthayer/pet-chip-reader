@@ -64,7 +64,7 @@ typedef struct {
     char error[80];
     bool cleanup_complete;
     bool signal_sensed; /* Qualified pulse/period activity, not a decoded chip. */
-    bool frame_sensed; /* First valid frame, before repeated-frame validation. */
+    bool frame_sensed; /* Decoder-accepted frame within 2s, not repeated-ID validation. */
     PetScannerState state;
 } PetScannerStatus;
 

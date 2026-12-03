@@ -596,6 +596,10 @@ void pet_scanner_get_status(PetScanner* scanner, PetScannerStatus* status) {
     if(!scanner || !status) return;
     lock(scanner);
     *status = scanner->status;
+    /* Firmware exposes only the first accepted frame. Do not latch hold-still
+     * feedback forever after a tag is moved away. Native frames renew this age. */
+    if(status->frame_sensed && (uint32_t)(now_ms() - scanner->frame_last_ms) >= PET_FRAME_HOLD_MS)
+        status->frame_sensed = false;
     if(scanner->session_active) {
         PetScannerConfigurationStats* stats = &status->configurations[status->active_mode];
         stats->duration_ms += now_ms() - scanner->session_started_ms;
