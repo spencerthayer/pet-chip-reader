@@ -1,6 +1,8 @@
 # Hardware validation
 
-**Firmware125 reads are reported; native134.2 reads failed. The new Unleashed Animals path still requires hardware retesting.** A reviewer reports dog-chip success in the app's current125 firmware mode and consistently fast built-in Unleashed Animals reads, but native failures. The dedicated unlshd-095/API88.26 build now uses firmware Animals ASK134 at134200 for launch, Scan Pet, restart and resume, addressing the mode mismatch without claiming measured improvement. Momentum's firmware125 path is unchanged. Prior USB UI/checksum checks do not establish carrier frequency, field amplitude or comparative reliability.
+**Firmware125 reads are reported; native134.2 reads failed. The new Unleashed Animals path still requires hardware retesting.** The scan screen now shows a relative modulation percentage from ADC channel 14. That number is not a measured distance. It is usable only if, on this Flipper, the logged swing rises as a known tag gets closer, stays above the no-tag floor inside read range, and decoding still succeeds while the ADC is sampling. Diagnostics record the percentage and the swing, floor and ceiling counts.
+
+ A reviewer reports dog-chip success in the app's current125 firmware mode and consistently fast built-in Unleashed Animals reads, but native failures. The dedicated unlshd-095/API88.26 build now uses firmware Animals ASK134 at134200 for launch, Scan Pet, restart and resume, addressing the mode mismatch without claiming measured improvement. Momentum's firmware125 path is unchanged. Prior USB UI/checksum checks do not establish carrier frequency, field amplitude or comparative reliability.
 
 ## Connected-device no-tag smoke test
 

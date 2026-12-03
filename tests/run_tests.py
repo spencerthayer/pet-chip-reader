@@ -9,6 +9,16 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory(prefix="pet-signal-") as signal_dir:
+    signal = Path(signal_dir) / "test_relative_signal"
+    subprocess.run([
+        os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+        "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g",
+        str(root / "src/rfid/relative_signal.c"), str(root / "tests/test_relative_signal.c"),
+        "-lm", "-o", str(signal),
+    ], check=True)
+    subprocess.run([str(signal)], check=True)
+print("relative signal: percentile swing, log scale, smoothing and line bands passed")
 with tempfile.TemporaryDirectory(prefix="pet-chip-tests-") as directory:
     executable = Path(directory) / "test_pet_core"
     subprocess.run([

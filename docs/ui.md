@@ -27,18 +27,19 @@ Use **Up/Down** to select menu rows and **OK** to open them. Home has five entri
 | Settings | Scan behavior, notifications, display preferences, exports and Advanced. |
 | Help / storage status | Scanning limits, storage capacity and current storage/unsaved-change status. |
 
-**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. Animation and elapsed time show activity, not proximity. Continuous scan Off limits the attempt to 30 seconds.
+**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. The side lines and `rel` percentage are modulation swing for this scan, not RSSI or distance. The screen backlight stays on while a scan is running. Continuous scan Off limits the attempt to 30 seconds.
 
 Normal scans, including launch and automatic resume, keep the target's firmware reader running without frequency switching: Unleashed Animals ASK134 at 134200 Hz, or unchanged Momentum ASKOnly at 125000 Hz. Saved strategies and learned preferences never redirect them. Native and adaptive tests are opt-in under Advanced and may interrupt weak reads by restarting decoder state. The new Unleashed path requires hardware retesting.
 
 | Feedback | Meaning |
 | --- | --- |
-| Blue LED | Searching. |
+| Blue LED, steady | Searching. It stays on; it does not blink off. |
+| Screen backlight | Forced on for the whole scan, then the system timeout applies again. |
 | White LED | Coarse activity, possibly noise; no sound or proximity measurement. |
 | Orange pulses and quiet rapid beeps | Recent decoder-accepted frame: **hold still** for repeat validation. Not yet a confirmed identifier. |
 | Green LED, C5/E5/G5 melody, 250 ms vibration | An identifier passed repeated-frame validation. Independent app and system notification settings apply. |
 
-Raw activity does not beep or vibrate. Orange uses red 255 / green 48 / blue 0 for 100 ms pulses and an 880 Hz, 8%-volume, 25 ms chirp every 300 ms. Sound and LED settings work independently; system volume still applies. Feedback expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. No proximity, confidence or percentage-complete claim is made. Cancellation, error, switching and exit stop scan feedback; an already queued pulse/chirp finishes within its short sequence. Actual LED hue and sound level still need hardware review.
+Raw activity does not beep or vibrate. Orange uses red 255 / green 48 / blue 0 for 100 ms pulses and an 880 Hz, 8%-volume, 25 ms chirp every 300 ms. Sound and LED settings work independently; system volume still applies. Feedback expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. `rel` is not proximity, confidence, or percent complete. A rising percentage means a larger swing than this scan's quiet carrier, on a log scale. Sound, when enabled, clicks faster as that percentage rises. The click is off while an accepted frame is chirping. Cancellation, error, switching and exit stop scan feedback; an already queued pulse/chirp finishes within its short sequence. Actual LED hue and sound level still need hardware review.
 
 The result shows the ID, allocation information and saved pet name when their display settings allow it. **OK (Details)** opens the four-item actions menu below, rather than jumping directly into raw fields. **Right (Scan)** scans again; **Back** returns home. Auto resume waits three seconds after a result; opening the actions menu cancels that pending restart.
 

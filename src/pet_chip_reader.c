@@ -2,6 +2,8 @@
 #include "rfid/scanner_backend.h"
 #include <furi.h>
 #include <furi_hal.h>
+#include <furi_hal_adc.h>
+#include "rfid/relative_signal.h"
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/elements.h>
@@ -55,9 +57,8 @@ enum { ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount };
 typedef struct {
     uint32_t seconds;
     uint32_t requested_hz;
-    uint8_t frame;
-    bool native;
-    bool technical;
+    uint8_t lines; /* 0..10 from relative modulation, not distance. */
+    uint8_t percent;
 } ScanModel;
 typedef struct {
     ViewDispatcher* dispatcher;
@@ -102,6 +103,12 @@ typedef struct {
     bool detection_saved;
     bool detection_recorded;
     bool recognized_temperature;
+    bool backlight_held;
+    FuriHalAdcHandle* adc;
+    uint16_t* signal_samples;
+    PetRelativeSignal relative;
+    uint32_t relative_at_ms;
+    uint32_t signal_click_ms;
     char temperature[32];
     char edit[PET_NOTES_SIZE];
     char status[80];
@@ -301,14 +308,66 @@ static void learn_detection(PetApp* app, const uint8_t* raw) {
         snprintf(app->status, sizeof(app->status), "Scan preference RAM only. Check SD or reset corrupt preferences.");
 }
 
+static void backlight_hold(PetApp* app, bool hold) {
+    if(app->backlight_held == hold) return;
+    notification_message(app->notifications, hold ? &sequence_display_backlight_enforce_on :
+                                                    &sequence_display_backlight_enforce_auto);
+    app->backlight_held = hold;
+}
+
+static void signal_meter_stop(PetApp* app) {
+    if(app->adc) furi_hal_adc_release(app->adc);
+    app->adc = NULL;
+}
+
+static void signal_meter_start(PetApp* app) {
+    pet_signal_reset(&app->relative);
+    app->relative_at_ms = 0;
+    app->signal_click_ms = 0;
+    if(app->adc) return;
+    app->adc = furi_hal_adc_acquire();
+    if(!app->adc) return;
+    /* No oversampling. Averaging would collapse the envelope to its midpoint. */
+    furi_hal_adc_configure_ex(app->adc, FuriHalAdcScale2048, FuriHalAdcClockSync64,
+        FuriHalAdcOversampleNone, FuriHalAdcSamplingtime24_5);
+}
+
+static const NotificationMessage solid_blue = {
+    .type = NotificationMessageTypeLedBlue, .data.led.value = 255,
+};
+static const NotificationSequence scan_blue_solid = {
+    &solid_blue, &message_red_0, &message_green_0, &message_do_not_reset, NULL,
+};
+static const NotificationMessage solid_white_red = {
+    .type = NotificationMessageTypeLedRed, .data.led.value = 255,
+};
+static const NotificationMessage solid_white_green = {
+    .type = NotificationMessageTypeLedGreen, .data.led.value = 255,
+};
+static const NotificationMessage solid_white_blue = {
+    .type = NotificationMessageTypeLedBlue, .data.led.value = 255,
+};
+static const NotificationSequence scan_white_solid = {
+    &solid_white_red, &solid_white_green, &solid_white_blue, &message_do_not_reset, NULL,
+};
+static const NotificationSequence scan_lights_off = {
+    &message_red_0, &message_green_0, &message_blue_0, NULL,
+};
+
 static void stop_scan_led(PetApp* app) {
-    if(app->scan_led) notification_message(app->notifications, &sequence_blink_stop);
+    if(app->scan_led) {
+        notification_message(app->notifications, &sequence_blink_stop);
+        notification_message(app->notifications, &scan_lights_off);
+    }
     app->scan_led = NULL;
     app->scan_led_hz = 0;
 }
-
-static const NotificationSequence sequence_blink_start_white = {
-    &message_blink_start_10, &message_blink_set_color_white, &message_do_not_reset, NULL,
+static const NotificationMessage signal_click_on = {
+    .type = NotificationMessageTypeSoundOn,
+    .data.sound = {.frequency = 660.0f, .volume = 0.05f},
+};
+static const NotificationSequence signal_click = {
+    &signal_click_on, &message_delay_10, &message_sound_off, NULL,
 };
 
 static const NotificationMessage orange_red = {
@@ -346,9 +405,9 @@ static void update_scan_led(PetApp* app) {
     }
     if(app->scan_led && app->scan_led_hz != status->requested_hz) stop_scan_led(app);
     /* Orange means recent decoder acceptance, not proximity or a complete ID. */
-    const NotificationSequence* sequence = &sequence_blink_start_blue;
+    const NotificationSequence* sequence = &scan_blue_solid;
     if(frame) sequence = &scan_orange;
-    else if(status->signal_sensed) sequence = &sequence_blink_start_white;
+    else if(status->signal_sensed) sequence = &scan_white_solid;
     if(app->scan_led != sequence) {
         if(frame || app->scan_led == &scan_orange) stop_scan_led(app);
         app->scan_led = sequence;
@@ -365,6 +424,8 @@ static void stop_worker(PetApp* app) {
        app->scanner_status.state == PetScannerSwitching) app->scan_cancelled = true;
     pet_scanner_stop(app->worker);
     stop_scan_led(app);
+    signal_meter_stop(app);
+    backlight_hold(app, false);
     app->frame_feedback_active = false;
     pet_scanner_get_status(app->worker, &app->scanner_status);
     persist_diagnostics(app);
@@ -436,18 +497,19 @@ static void scan_draw(Canvas* canvas, void* context) {
     char elapsed[40];
     snprintf(elapsed, sizeof(elapsed), "Searching... %lus", (unsigned long)model->seconds);
     canvas_draw_str_aligned(canvas, 64, 20, AlignCenter, AlignBottom, elapsed);
-    /* Vector animation, not a signal-strength measurement. */
+    /* Side lines are relative modulation swing, not RSSI or distance. */
     canvas_draw_rframe(canvas, 47, 24, 34, 16, 7);
     canvas_draw_line(canvas, 55, 25, 55, 39);
     canvas_draw_line(canvas, 73, 25, 73, 39);
-    for(unsigned i = 0; i <= model->frame % 3; ++i) {
-        canvas_draw_line(canvas, 40 - i * 4, 27 - i, 40 - i * 4, 37 + i);
-        canvas_draw_line(canvas, 88 + i * 4, 27 - i, 88 + i * 4, 37 + i);
+    for(unsigned i = 0; i < model->lines && i < 10; ++i) {
+        int half = 2 + (int)i;
+        int y = 32;
+        canvas_draw_line(canvas, 43 - (int)i * 3, y - half, 43 - (int)i * 3, y + half);
+        canvas_draw_line(canvas, 85 + (int)i * 3, y - half, 85 + (int)i * 3, y + half);
     }
-    if(model->technical) {
-        snprintf(elapsed, sizeof(elapsed), "%s %lu Hz", model->native ? "Native" : "Firmware",
-            (unsigned long)model->requested_hz);
-    } else snprintf(elapsed, sizeof(elapsed), "Hold close and still");
+    const char* freq = model->requested_hz >= 130000 ? "134.2 kHz" :
+                       model->requested_hz ? "125 kHz" : "Carrier";
+    snprintf(elapsed, sizeof(elapsed), "%s  rel %u%%", freq, model->percent);
     canvas_draw_str_aligned(canvas, 64, 50, AlignCenter, AlignBottom, elapsed);
     elements_button_left(canvas, "Cancel");
     elements_button_right(canvas, "Restart");
@@ -498,11 +560,11 @@ static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     pet_scanner_get_status(app->worker, &app->scanner_status);
     update_scan_led(app);
     app->page = PageScan;
+    signal_meter_start(app);
+    backlight_hold(app, true);
     with_view_model(app->scan_view, ScanModel * model, {
-        model->seconds = 0; model->frame = 0;
-        model->native = config.mode != PetScannerFirmware;
+        model->seconds = 0; model->lines = 0; model->percent = 0;
         model->requested_hz = app->scanner_status.requested_hz;
-        model->technical = mode != PetScannerFirmware && mode != PetScannerAutoDetect;
     }, true);
     view_dispatcher_switch_to_view(app->dispatcher, ViewScan);
 }
@@ -756,10 +818,14 @@ static void render_diagnostics(PetApp* app) {
         "\nStrategy: %s\nActive backend/carrier: %s\nState: %s\n"
         "Scan duration: %" PRIu32 " ms\nValidated detections: %" PRIu32 "\n"
         "Frequency switches: %" PRIu32 "\nInit/acquisition error: %s\n"
-        "Cancellation requested: %s\nCleanup complete: %s\n",
+        "Cancellation requested: %s\nCleanup complete: %s\n"
+        "Relative modulation: %u%%\nSwing / floor / ceiling counts: %u / %u / %u\n"
+        "Not RSSI or distance. Comparable only on this Flipper and tag.\n",
         modes[s->mode], modes[s->active_mode], states[s->state], s->scan_duration_ms,
         s->validated_detections, s->frequency_switches, s->error[0] ? s->error : "none reported",
-        app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no");
+        app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no",
+        (unsigned)(app->relative.smoothed + 0.5f), app->relative.last_pp,
+        app->relative.floor_pp, app->relative.ceil_pp);
     if(s->validated_detections)
         furi_string_cat_printf(app->content, "Time to first detection: %" PRIu32 " ms\n", s->time_to_first_ms);
     if(!app->scan_diagnostics) {
@@ -1041,12 +1107,36 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% are modulation swing on this Flipper, not RSSI or distance. Zero is the quiet carrier seen this scan.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;
     }
     return true;
+}
+
+#define PET_SIGNAL_SAMPLES 512
+
+static void sample_relative(PetApp* app, uint32_t now) {
+    if(!app->adc || !app->signal_samples) return;
+    if(app->scanner_status.state != PetScannerReading) return;
+    uint16_t* samples = app->signal_samples;
+    for(unsigned i = 0; i < PET_SIGNAL_SAMPLES; ++i)
+        samples[i] = furi_hal_adc_read(app->adc, FuriHalAdcChannel14);
+    uint16_t swing = pet_signal_peak_to_peak(samples, PET_SIGNAL_SAMPLES);
+    uint32_t dt = app->relative_at_ms ? now - app->relative_at_ms : 100;
+    pet_signal_observe(&app->relative, swing, dt);
+    app->relative_at_ms = now;
+    float percent = app->relative.smoothed;
+    bool frame = app->scanner_status.frame_sensed;
+    if(app->db->settings[PetSound] && percent >= 15.f && !frame) {
+        uint32_t gap = 500u - (uint32_t)(percent * 4.f);
+        if(gap < 80u) gap = 80u;
+        if(!app->signal_click_ms || (uint32_t)(now - app->signal_click_ms) >= gap) {
+            notification_message(app->notifications, &signal_click);
+            app->signal_click_ms = now;
+        }
+    }
 }
 
 static void tick_callback(void* context) {
@@ -1095,6 +1185,7 @@ static void tick_callback(void* context) {
     }
     if(app->scan.state == PetScanning) {
         pet_scanner_get_status(app->worker, &app->scanner_status);
+        sample_relative(app, now);
         update_scan_led(app);
         if(app->scanner_status.state == PetScannerError) {
             stop_worker(app);
@@ -1115,10 +1206,13 @@ static void tick_callback(void* context) {
     }
     if(pet_scan_resume_due(&app->scan, now)) { start_scan(app, false); return; }
     if(app->page == PageScan) {
+        unsigned lines = pet_signal_lines(app->relative.smoothed);
+        unsigned percent = (unsigned)(app->relative.smoothed + 0.5f);
         with_view_model(app->scan_view, ScanModel * model, {
             model->seconds = (uint32_t)(now - app->scan.started) / 1000;
             model->requested_hz = app->scanner_status.requested_hz;
-            ++model->frame;
+            model->lines = lines > 10 ? 10 : lines;
+            model->percent = percent > 100 ? 100 : percent;
         }, true);
     }
 }
@@ -1146,6 +1240,7 @@ int32_t pet_chip_reader_app(void* argument) {
     app->menu = submenu_alloc(); app->widget = widget_alloc();
     app->settings = variable_item_list_alloc(); app->input = text_input_alloc(); app->text = text_box_alloc();
     app->content = furi_string_alloc();
+    app->signal_samples = malloc(PET_SIGNAL_SAMPLES * sizeof(uint16_t));
     /* Borrow the firmware descriptor. Dictionary-local protocol 0 is FDX-B only. */
     const ProtocolBase* protocols[] = { find_fdxb_protocol(lfrfid_protocols, LFRFIDProtocolMax) };
     app->dict = protocols[0] ? protocol_dict_alloc(protocols, 1) : NULL;
@@ -1179,7 +1274,10 @@ int32_t pet_chip_reader_app(void* argument) {
     variable_item_list_free(app->settings); text_input_free(app->input); text_box_free(app->text);
     pet_scanner_free(app->worker);
     if(app->dict) protocol_dict_free(app->dict);
+    signal_meter_stop(app);
+    backlight_hold(app, false);
     furi_string_free(app->content);
+    free(app->signal_samples);
     /* Drain bounded result sequences and scan-blink cleanup before closing the record. */
     notification_message_block(app->notifications, &sequence_empty);
     furi_record_close(RECORD_NOTIFICATION); furi_record_close(RECORD_STORAGE); furi_record_close(RECORD_GUI);

@@ -43,17 +43,17 @@ enum {PageSettings, PageAdvanced, ViewSettings, EventSettingBase=400, EventScann
       EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear, EventAdvanced, EventManualScan, EventResetLearning, EventStartup};
 #define COUNT_OF(x) (sizeof(x)/sizeof((x)[0]))
 enum {NotificationMessageTypeSoundOn=1, NotificationMessageTypeSoundOff, NotificationMessageTypeVibro, NotificationMessageTypeDelay,
-      NotificationMessageTypeLedRed, NotificationMessageTypeLedGreen};
+      NotificationMessageTypeLedRed, NotificationMessageTypeLedGreen, NotificationMessageTypeLedBlue};
 typedef struct { int type; union { struct { float frequency,volume; } sound; struct { unsigned length; } delay; struct { unsigned value; } led; } data; } NotificationMessage;
 typedef const NotificationMessage* NotificationSequence[16];
 static const NotificationMessage message_note_c5={.type=1}, message_note_e5={.type=1}, message_note_g5={.type=1},
     message_delay_100={.type=4,.data.delay.length=100}, message_delay_25={.type=4,.data.delay.length=25},
+    message_delay_10={.type=4,.data.delay.length=10},
     message_delay_250={.type=4,.data.delay.length=250}, message_sound_off={.type=2},
     message_vibro_on={.type=3}, message_vibro_off={.type=3};
-static const NotificationMessage message_blue_0={0};
-static const NotificationMessage message_blink_start_10={0}, message_blink_set_color_white={0}, message_do_not_reset={0};
-static const NotificationSequence sequence_blink_start_blue={0},
-    sequence_blink_stop={0}, sequence_blink_green_100={0};
+static const NotificationMessage message_blue_0={0}, message_red_0={0}, message_green_0={0};
+static const NotificationMessage message_do_not_reset={0};
+static const NotificationSequence sequence_blink_stop={0}, sequence_blink_green_100={0};
 static uint32_t test_now;
 static uint32_t now_ms(void) { return test_now; }
 enum {PetScannerIdle,PetScannerStarting,PetScannerReading,PetScannerSwitching,PetScannerDetected,
@@ -133,6 +133,8 @@ static void start_scan_mode(PetApp* app,bool manual,int mode) {
 }
 static unsigned home_shown;
 static void show_home(PetApp* app) { (void)app; ++home_shown; }
+static void signal_meter_stop(PetApp* app) { (void)app; }
+static void backlight_hold(PetApp* app, bool hold) { (void)app; (void)hold; }
 '''
     tests = r'''
 int main(void) {
@@ -203,27 +205,30 @@ int main(void) {
     db->settings[PetLed]=1;
     worker.status=(PetScannerStatus){.state=PetScannerStarting,.requested_hz=134200};
     app.scanner_status=worker.status; update_scan_led(&app);
-    assert(notification_count==1 && notifications[0]==&sequence_blink_start_blue);
+    assert(notification_count==1 && notifications[0]==&scan_blue_solid);
     app.scanner_status.state=PetScannerReading;
     app.scanner_status.acquisition_events=10000;
     for(unsigned i=0;i<10;++i) update_scan_led(&app);
     assert(notification_count==1); /* Captured edges alone do not qualify a signal. */
     app.scanner_status.signal_sensed=true; update_scan_led(&app);
-    assert(notification_count==2 && notifications[1]==&sequence_blink_start_white);
+    assert(notification_count==2 && notifications[1]==&scan_white_solid);
     app.scanner_status.frame_sensed=true; update_scan_led(&app);
-    assert(notification_count==4 && notifications[2]==&sequence_blink_stop && notifications[3]==&scan_orange);
+    assert(notification_count==5 && notifications[2]==&sequence_blink_stop &&
+           notifications[3]==&scan_lights_off && notifications[4]==&scan_orange);
     app.scanner_status.signal_sensed=false;
     for(unsigned i=0;i<10;++i) update_scan_led(&app);
-    assert(notification_count==4); /* No queue flooding inside the 300ms pulse interval. */
+    assert(notification_count==5); /* No queue flooding inside the 300ms pulse interval. */
     app.scanner_status.frame_sensed=false; update_scan_led(&app);
-    assert(notification_count==6 && notifications[4]==&sequence_blink_stop && notifications[5]==&sequence_blink_start_blue);
+    assert(notification_count==8 && notifications[5]==&sequence_blink_stop &&
+           notifications[6]==&scan_lights_off && notifications[7]==&scan_blue_solid);
 
     app.scanner_status.requested_hz=125000; update_scan_led(&app);
-    assert(notification_count==8 && notifications[6]==&sequence_blink_stop &&
-           notifications[7]==&sequence_blink_start_blue);
+    assert(notification_count==11 && notifications[8]==&sequence_blink_stop &&
+           notifications[9]==&scan_lights_off && notifications[10]==&scan_blue_solid);
     app.scanner_status.state=PetScannerSwitching; update_scan_led(&app);
-    assert(notification_count==9 && notifications[8]==&sequence_blink_stop);
-    update_scan_led(&app); assert(notification_count==9);
+    assert(notification_count==13 && notifications[11]==&sequence_blink_stop &&
+           notifications[12]==&scan_lights_off);
+    update_scan_led(&app); assert(notification_count==13);
 
     const unsigned terminal_states[]={PetScannerIdle,PetScannerDetected,PetScannerTimedOut,
         PetScannerStopped,PetScannerError};
@@ -232,22 +237,25 @@ int main(void) {
         update_scan_led(&app);
         unsigned before=notification_count;
         app.scanner_status.state=terminal_states[i]; update_scan_led(&app);
-        assert(notification_count==before+1 && notifications[before]==&sequence_blink_stop);
-        update_scan_led(&app); assert(notification_count==before+1);
+        assert(notification_count==before+2 && notifications[before]==&sequence_blink_stop &&
+               notifications[before+1]==&scan_lights_off);
+        update_scan_led(&app); assert(notification_count==before+2);
     }
     app.scanner_status.state=PetScannerReading; update_scan_led(&app);
     unsigned before=notification_count;
     db->settings[PetLed]=0; update_scan_led(&app);
-    assert(notification_count==before+1 && notifications[before]==&sequence_blink_stop);
-    update_scan_led(&app); notify_result(&app); assert(notification_count==before+1);
+    assert(notification_count==before+2 && notifications[before]==&sequence_blink_stop &&
+           notifications[before+1]==&scan_lights_off);
+    update_scan_led(&app); notify_result(&app); assert(notification_count==before+2);
 
     db->settings[PetLed]=1;
     worker.status.state=PetScannerReading; app.scanner_status=worker.status;
     update_scan_led(&app); before=notification_count;
     stop_worker(&app);
-    assert(notification_count==before+1 && notifications[before]==&sequence_blink_stop);
+    assert(notification_count==before+2 && notifications[before]==&sequence_blink_stop &&
+           notifications[before+1]==&scan_lights_off);
     assert(!app.scan_led && app.scan_cancelled && worker.status.state==PetScannerStopped);
-    stop_worker(&app); assert(notification_count==before+1);
+    stop_worker(&app); assert(notification_count==before+2);
     before=notification_count; notify_result(&app);
     assert(notification_count==before+1 && notifications[before]==&sequence_blink_green_100);
     notification_count=0;
@@ -264,6 +272,8 @@ int main(void) {
     db->settings[PetSound]=false; app.scanner_status.frame_sensed=true; update_scan_led(&app);
     assert(notification_count==2); /* Sound Off works independently of LEDs. */
     assert(frame_chirp.data.sound.volume<=0.1f && frame_tone[2]==&message_sound_off);
+    assert(signal_click_on.data.sound.volume<=0.1f && signal_click[1]==&message_delay_10 &&
+           signal_click[2]==&message_sound_off);
     assert(orange_red.data.led.value==255 && orange_green.data.led.value<100);
     db->settings[PetSound]=true;
     for(unsigned i=0;i<sizeof(terminal_states)/sizeof(terminal_states[0]);++i) {

@@ -22,7 +22,8 @@ Target: Momentum mntm-012, API 87.1. Evidence: `api_symbols.csv` from the SDK wh
 | Unleashed ASK134 mode | `LFRFIDWorkerReadTypeASK134` | Not part of Momentum API | Selected only by the separately compiled Unleashed target |
 | Firmware private buffer/varint worker internals | `buffer_stream_*`, `varint_pair_*` | Not exported in this SDK | Application-owned bounded acquisition buffering; no private-address resolution |
 | Exclusive RFID reservation | No universal RFID acquire/release function found | Unavailable | Application serializes its backends and checks busy timer buses; no hardcoded registers or firmware patch |
-| RSSI, physical frequency or field amplitude | No measurement API in this read path | Unavailable | Explicitly unmeasured, no proximity/confidence display |
+| RSSI or physical carrier frequency | No measurement API in the RFID worker callback | Unavailable | The worker still does not report RSSI or a measured carrier |
+| Envelope swing at the comparator pin | `furi_hal_adc_acquire`, `furi_hal_adc_configure_ex`, `furi_hal_adc_read`, `furi_hal_adc_release`; channel `FuriHalAdcChannel14` | `+` on both pinned SDKs | Relative modulation only. Scale 2.048 V, no oversampling, 24.5-clock sample time. Not distance |
 | Accepted-frame feedback | Native dictionary success; firmware `LFRFIDWorkerReadSenseCardStart` callback | Public interfaces above | Native counts each accepted frame; firmware exposes only first-frame activity, not repeat counts |
 | Partial synchronization / CRC failures | No public per-stage decoder accessor | Unavailable | Cannot distinguish no response, failed synchronization and bad CRC from an empty accepted-frame count |
 

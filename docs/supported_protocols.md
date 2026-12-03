@@ -9,7 +9,7 @@
 
 FDX-B results retain the firmware's eleven decoded bytes. The displayed number combines a minimum three-digit allocation code with a twelve-digit national identifier. Leading zeroes are preserved. Manufacturer allocations are not country codes. A physical ten-bit code can contain reserved values above 999; those are identified as non-standard rather than truncated to fifteen digits.
 
-The firmware decoder validates RF frames, including CRC and control bits. Each backend requires repeated matching decoded data before publishing a result. No separate FDX-B decoder is introduced. Native modes request 125000 or 134200 Hz; the latter calculates to approximately 134453.78 Hz with the pinned HAL and a 64 MHz timer clock. Neither frequency has been physically measured. See [carrier control](carrier_control.md). There is no RSSI or invented distance indicator.
+The firmware decoder validates RF frames, including CRC and control bits. Each backend requires repeated matching decoded data before publishing a result. No separate FDX-B decoder is introduced. Native modes request 125000 or 134200 Hz; the latter calculates to approximately 134453.78 Hz with the pinned HAL and a 64 MHz timer clock. Neither frequency has been physically measured. See [carrier control](carrier_control.md). There is no RSSI. The scan screen's relative percentage is ADC swing at the comparator pin, not a distance indicator.
 
 Normal scanning uses Unleashed's dedicated firmware Animals ASK134 reader at 134200 Hz in the unlshd-095 build, or unchanged firmware ASKOnly at 125000 Hz in the Momentum build. Native modes remain experimental, with reviewer-reported failure. No chip writing or emulation is supported.
 
