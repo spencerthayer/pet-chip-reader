@@ -13,6 +13,16 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - firmware: momentum
+            version: mntm-012
+            output: dist
+          - firmware: unleashed
+            version: unlshd-095
+            output: dist/unleashed
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -20,13 +30,17 @@ jobs:
           python-version: '3.11'
       - name: Test application data logic
         run: python3 tests/run_tests.py
-      - name: Build pinned Momentum FAP and package
-        run: python3 scripts/build.py
+      - name: Build pinned ${{ matrix.firmware }} FAP and package
+        run: python3 scripts/build.py --firmware "${{ matrix.firmware }}"
       - name: Upload FAP, checksums, manifest and source bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: pet-chip-reader-mntm-012
-          path: dist/*
+          name: pet-chip-reader-${{ matrix.version }}
+          path: |
+            ${{ matrix.output }}/pet_chip_reader.fap
+            ${{ matrix.output }}/build-manifest.json
+            ${{ matrix.output }}/SHA256SUMS
+            ${{ matrix.output }}/pet-chip-reader-${{ matrix.version }}.zip
           if-no-files-found: error
 
   release:
@@ -40,6 +54,26 @@ jobs:
         with:
           name: pet-chip-reader-mntm-012
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pet-chip-reader-unlshd-095
+          path: dist/unleashed
+      - name: Prepare collision-free Unleashed release assets
+        shell: bash
+        run: |
+          mkdir -p release-unleashed
+          cp dist/unleashed/pet_chip_reader.fap release-unleashed/pet_chip_reader-unleashed.fap
+          cp dist/unleashed/pet-chip-reader-unlshd-095.zip release-unleashed/
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path("dist/unleashed/build-manifest.json").read_text())
+          manifest["artifact"] = "pet_chip_reader-unleashed.fap"
+          Path("release-unleashed/build-manifest-unleashed.json").write_text(
+              json.dumps(manifest, indent=2) + "\n")
+          PY
+          cd release-unleashed
+          sha256sum pet_chip_reader-unleashed.fap build-manifest-unleashed.json pet-chip-reader-unlshd-095.zip > SHA256SUMS-unleashed
       - name: Publish tagged release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -48,5 +82,9 @@ jobs:
             dist/build-manifest.json
             dist/SHA256SUMS
             dist/pet-chip-reader-mntm-012.zip
+            release-unleashed/pet_chip_reader-unleashed.fap
+            release-unleashed/build-manifest-unleashed.json
+            release-unleashed/SHA256SUMS-unleashed
+            release-unleashed/pet-chip-reader-unlshd-095.zip
           fail_on_unmatched_files: true
           generate_release_notes: true

@@ -365,7 +365,11 @@ void lfrfid_worker_start_thread(LFRFIDWorker* worker) {
     worker->started = true; stage(StageFirmwareStarted);
 }
 void lfrfid_worker_read_start(LFRFIDWorker* worker, LFRFIDWorkerReadType type, LFRFIDWorkerReadCallback cb, void* ctx) {
+#ifdef PET_FIRMWARE_UNLEASHED
+    assert(worker->started && type == LFRFIDWorkerReadTypeASK134 && !tim1 && !tim2);
+#else
     assert(worker->started && type == LFRFIDWorkerReadTypeASKOnly && !tim1 && !tim2);
+#endif
     firmware_cb = cb; firmware_context = ctx;
     atomic_fetch_add(&firmware_reads, 1); stage(StageFirmwareRead);
 }
@@ -485,7 +489,9 @@ static void test_policy_and_results(void) {
         assert(!pet_scanner_start(other, &cfg)); pet_scanner_free(other);
         PetScannerStatus s = await_terminal(scanner);
         assert(s.state == PetScannerDetected && s.validated_detections == 1 && s.cleanup_complete);
-        assert(s.requested_hz == (mode == PetScannerNativeFDXB ? 134200u : 125000u));
+        uint32_t expected_hz = (mode == PetScannerFirmware || mode == PetScannerAutoDetect) ?
+            PET_FIRMWARE_CARRIER_HZ : (mode == PetScannerNativeFDXB ? 134200u : 125000u);
+        assert(s.requested_hz == expected_hz);
         assert(s.timer_clock_hz == 64000000 && s.prescaler == 0);
         assert(s.autoreload == (s.requested_hz == 125000 ? 511u : 475u));
         assert(s.compare == (s.requested_hz == 125000 ? 255u : 237u));
@@ -560,15 +566,16 @@ static void test_carrier_hold(void) {
         reset(); scenario = ScenarioHoldMismatches;
         if(wrap) { hold_epoch = UINT32_MAX - 7000u; atomic_store(&ticks, hold_epoch); }
         scanner = allocate(&dict); cfg = config(PetScannerAutoDetect, 11500);
-        cfg.preferred_mode = PetScannerNativeFDXB;
+        cfg.preferred_mode = PET_FIRMWARE_CARRIER_HZ == 134200u ?
+            PetScannerNativeStandard : PetScannerNativeFDXB;
         assert(pet_scanner_start(scanner, &cfg));
         s = await_terminal(scanner);
         assert(s.state == PetScannerTimedOut && !s.validated_detections && s.frequency_switches == 1);
         assert(firmware_reads == 1 && carrier_starts == 1);
-        assert(s.configurations[PetScannerNativeFDXB].duration_ms >= 10000 &&
-               s.configurations[PetScannerNativeFDXB].duration_ms < 10010);
-        assert(s.configurations[PetScannerNativeFDXB].decoder_events > 100);
-        assert(!s.configurations[PetScannerNativeFDXB].decoded_matches);
+        assert(s.configurations[cfg.preferred_mode].duration_ms >= 10000 &&
+               s.configurations[cfg.preferred_mode].duration_ms < 10010);
+        assert(s.configurations[cfg.preferred_mode].decoder_events > 100);
+        assert(!s.configurations[cfg.preferred_mode].decoded_matches);
         assert(s.cleanup_complete && !tim1 && !tim2 && !firmware_active);
         pet_scanner_free(scanner);
     }
@@ -681,18 +688,22 @@ static void test_auto_detect(void) {
             assert(pet_scanner_start(scanner, &cfg));
             PetScannerStatus s = await_terminal(scanner);
             assert(s.state == PetScannerTimedOut && s.frequency_switches == 2 && s.cleanup_complete);
+            const PetScannerMode fallback = PET_FIRMWARE_CARRIER_HZ == 134200u ?
+                PetScannerNativeStandard : PetScannerNativeFDXB;
+            const uint32_t fallback_hz = fallback == PetScannerNativeFDXB ? 134200u : 125000u;
             if(preferred == PetScannerFirmware) {
-                assert(firmware_reads == 2 && carrier_starts == 1 && frequencies[0] == 134200);
+                assert(firmware_reads == 2 && carrier_starts == 1 && frequencies[0] == fallback_hz);
                 assert(s.active_mode == PetScannerFirmware);
                 assert(strcmp(lifecycle, "sjfACcapsjf") == 0);
-            } else if(preferred == PetScannerNativeFDXB) {
+            } else if(preferred == fallback) {
                 assert(carrier_starts == 2 && firmware_reads == 1);
-                assert(frequencies[0] == 134200 && frequencies[1] == 134200);
-                assert(s.active_mode == PetScannerNativeFDXB);
+                assert(frequencies[0] == fallback_hz && frequencies[1] == fallback_hz);
+                assert(s.active_mode == fallback);
                 assert(strcmp(lifecycle, "ACcapsjfAap") == 0);
             } else {
                 assert(carrier_starts == 2 && firmware_reads == 1);
-                assert(frequencies[0] == 125000 && frequencies[1] == 134200);
+                assert(frequencies[0] == (preferred == PetScannerNativeFDXB ? 134200u : 125000u) &&
+                    frequencies[1] == fallback_hz);
                 assert(s.active_mode == PetScannerFirmware);
                 assert(strcmp(lifecycle, "ACcapACcapsjf") == 0);
             }
@@ -724,7 +735,8 @@ static void test_auto_detect(void) {
         PetScannerConfig cfg = config(PetScannerAutoDetect, 7000); cfg.preferred_mode = preferred;
         assert(pet_scanner_start(scanner, &cfg));
         PetScannerStatus s = await_terminal(scanner);
-        PetScannerMode winner = preferred == PetScannerFirmware ? PetScannerNativeFDXB : preferred;
+        PetScannerMode fallback = PET_FIRMWARE_CARRIER_HZ == 134200u ? PetScannerNativeStandard : PetScannerNativeFDXB;
+        PetScannerMode winner = preferred == PetScannerFirmware ? fallback : preferred;
         assert(s.state == PetScannerDetected && s.active_mode == winner && s.decoder_events == 4);
         assert(s.frequency_switches == (preferred == PetScannerFirmware ? 1u : 0u));
         assert(s.configurations[winner].decoded_matches == 3);

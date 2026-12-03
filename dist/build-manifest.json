@@ -10,10 +10,10 @@
   "ufbt_version": "0.2.6",
   "toolchain_version": "39",
   "source_date_epoch": 1767224159,
-  "application_version": "1.4",
+  "application_version": "1.5",
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "75151ad8161df6c72c10c034e8a34d6bf151de4ca9f8a40250e6cd5d969fac8f",
-  "artifact_bytes": 57836,
+  "artifact_sha256": "392f76c0d9fdd2992d32484d6d90a36a2764136fca5687113766deab1c69827e",
+  "artifact_bytes": 57856,
   "hardware_validation": "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md",
   "scanner_modes": [
     "Auto Detect",
@@ -23,6 +23,10 @@
     "Native alternating"
   ],
   "default_scanner_mode": "Firmware Compatibility",
+  "default_carrier_hz": 125000,
+  "default_backend": "firmware_lfrfid_worker",
+  "default_strategy_name": "Firmware 125k",
+  "firmware_worker_read_type": "LFRFIDWorkerReadTypeASKOnly",
   "cold_start_configuration": "Firmware Compatibility, 125000 Hz",
   "native_requested_carriers_hz": [
     125000,

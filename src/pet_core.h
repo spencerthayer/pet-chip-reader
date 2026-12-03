@@ -48,13 +48,13 @@ typedef struct {
 } PetLearning;
 void pet_learning_init(PetLearning* learning);
 /* Only call after strict decoder validation. Raw11 contains payload, not the frame CRC.
- * Modes 0/1/2 require 125000/134200/125000 Hz; firmware is 1..31 characters.
+ * Mode 0 accepts firmware 125000 or 134200 Hz; modes 1/2 require 134200/125000.
  * Invalid metadata returns false without changing the learning window. */
 bool pet_learning_record(
     PetLearning* learning, const uint8_t raw[PET_RAW_SIZE], uint8_t mode,
     uint32_t requested_hz, uint32_t time_to_detection_ms, uint32_t timestamp,
     const char* firmware);
-/* Most successes in the last 16; ties favor lower mode, starting with firmware125. */
+/* Most successes in the last 16; ties favor lower mode, starting with firmware. */
 uint8_t pet_learning_preferred(const PetLearning* learning);
 size_t pet_learning_encode(const PetLearning* learning, uint8_t* output, size_t capacity);
 /* Failed decoding leaves output unchanged. Missing/corrupt files fall back to init. */

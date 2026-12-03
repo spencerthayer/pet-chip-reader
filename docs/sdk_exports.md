@@ -19,7 +19,7 @@ Target: Momentum mntm-012, API 87.1. Evidence: `api_symbols.csv` from the SDK wh
 | Decoded bytes and repeat threshold | `protocol_dict_get_data`, `protocol_dict_get_data_size`, `protocol_dict_get_validate_count` | `+` | Preserve raw bytes and existing worker's repeat threshold |
 | Dictionary lifetime/rendering | `protocol_dict_alloc`, `protocol_dict_free`, `protocol_dict_render_data` | `+` | Existing app parser/results stay shared |
 | Firmware compatibility backend | `lfrfid_worker_alloc`, `lfrfid_worker_start_thread`, `lfrfid_worker_read_start`, `lfrfid_worker_stop`, `lfrfid_worker_stop_thread`, `lfrfid_worker_free` | `+` | Retained ASKOnly 125 kHz path |
-| Unleashed ASK134 mode | `LFRFIDWorkerReadTypeASK134` | Not part of Momentum API | Reference configuration only; not imported |
+| Unleashed ASK134 mode | `LFRFIDWorkerReadTypeASK134` | Not part of Momentum API | Selected only by the separately compiled Unleashed target |
 | Firmware private buffer/varint worker internals | `buffer_stream_*`, `varint_pair_*` | Not exported in this SDK | Application-owned bounded acquisition buffering; no private-address resolution |
 | Exclusive RFID reservation | No universal RFID acquire/release function found | Unavailable | Application serializes its backends and checks busy timer buses; no hardcoded registers or firmware patch |
 | RSSI, physical frequency or field amplitude | No measurement API in this read path | Unavailable | Explicitly unmeasured, no proximity/confidence display |
@@ -29,3 +29,9 @@ Target: Momentum mntm-012, API 87.1. Evidence: `api_symbols.csv` from the SDK wh
 Auto Detect adds no private imports. It sequentially uses the same exported firmware/native paths; learned configuration and diagnostic storage are application code. Unleashed's capture-origin and duty-bias decoder changes are firmware internals, not exported Momentum capabilities.
 
 Exact timer and acquisition semantics, source links and quantization are in [carrier control](carrier_control.md). Exported APIs make the standalone read pipeline possible. They do not provide a general coexistence guarantee against arbitrary background code using the same comparator or timers.
+
+## Unleashed target
+
+The locked `unlshd-095` SDK uses API88.26. Its public `lfrfid_worker_read_start` accepts the declared `LFRFIDWorkerReadTypeASK134` enum. That enum is a compile-time argument, not a separately imported function or a portable capability probe. Its worker starts the carrier at134200Hz with duty0.5 and uses its own acquisition and decoder pipeline. Normal scans therefore reuse that path rather than adapting private Unleashed internals.
+
+The pinned Unleashed symbol table exports the worker lifecycle functions, `lfrfid_protocols`, dictionary decoding/data access, RFID carrier/capture HAL, `furi_hal_bus_is_enabled` and notification APIs used by this app. Each target is built with strict import checking. API87 and88 loader-major validation occurs before application code can inspect firmware origin; runtime detection cannot make one artifact compatible with both. See [compatibility](firmware_compatibility.md).

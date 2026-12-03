@@ -159,7 +159,9 @@ void pet_learning_init(PetLearning* learning) {
 
 static bool learning_record_valid(const PetLearningRecord* record) {
     return record->mode <= 2 &&
-           record->requested_hz == (record->mode == 1 ? 134200u : 125000u) &&
+           (record->mode == 0 ?
+                (record->requested_hz == 125000u || record->requested_hz == 134200u) :
+                record->requested_hz == (record->mode == 1 ? 134200u : 125000u)) &&
            record->firmware[0] && memchr(record->firmware, 0, sizeof(record->firmware));
 }
 

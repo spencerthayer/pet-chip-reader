@@ -1,7 +1,7 @@
 #pragma once
 #include <toolbox/protocols/protocol_dict.h>
 typedef struct LFRFIDWorker LFRFIDWorker;
-typedef enum {LFRFIDWorkerReadTypeASKOnly} LFRFIDWorkerReadType;
+typedef enum {LFRFIDWorkerReadTypeASKOnly, LFRFIDWorkerReadTypeASK134} LFRFIDWorkerReadType;
 typedef enum {
     LFRFIDWorkerReadSenseStart,
     LFRFIDWorkerReadSenseEnd,

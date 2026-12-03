@@ -469,7 +469,7 @@ static void show_initial(PetApp* app) {
 static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     stop_worker(app);
     if(!app->worker) {
-        show_message(app, "Firmware FDX-B decoder unavailable or incompatible. Use the documented Momentum firmware/SDK.", PageHome);
+        show_message(app, "Firmware FDX-B decoder unavailable or incompatible. Install the app built for this firmware/SDK.", PageHome);
         return;
     }
     app->scan_cancelled = false;
@@ -501,7 +501,7 @@ static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     with_view_model(app->scan_view, ScanModel * model, {
         model->seconds = 0; model->frame = 0;
         model->native = config.mode != PetScannerFirmware;
-        model->requested_hz = config.mode == PetScannerNativeFDXB ? 134200 : 125000;
+        model->requested_hz = app->scanner_status.requested_hz;
         model->technical = mode != PetScannerFirmware && mode != PetScannerAutoDetect;
     }, true);
     view_dispatcher_switch_to_view(app->dispatcher, ViewScan);
@@ -683,7 +683,7 @@ static void show_advanced(PetApp* app) {
     variable_item_list_reset(app->settings);
     memset(app->setting_items, 0, sizeof(app->setting_items));
     app->startup_item = NULL;
-    static const char* mode_names[] = {"Auto Detect", "Firmware 125k", "Native 125k", "Native 134.2k", "Native alternating"};
+    static const char* mode_names[] = {"Auto Detect", PET_FIRMWARE_STRATEGY_NAME, "Native 125k", "Native 134.2k", "Native alternating"};
     static const uint8_t mode_indices[] = {1, 3, 2, 4, 0};
     uint8_t indices[] = {mode_indices[app->scanner_settings.mode],
         app->scanner_settings.dwell_seconds / 5 - 1, app->scanner_settings.diagnostics};
@@ -738,11 +738,11 @@ static void export_database(PetApp* app, bool json) {
 static void render_diagnostics(PetApp* app) {
     const PetScannerStatus* s = &app->scanner_status;
     const Version* version = version_get();
-    static const char* modes[] = {"Firmware 125000", "Native 134200", "Native 125000",
+    static const char* modes[] = {PET_FIRMWARE_DIAGNOSTIC_NAME, "Native 134200", "Native 125000",
         "Native alternating", "Auto Detect"};
     static const char* states[] = {"Idle", "Starting", "Reading", "Switching", "Detected", "Timed out", "Stopped", "Error"};
     furi_string_printf(app->content,
-        "Running firmware: %s %s\nCommit: %s\nBuild SDK: Momentum mntm-012 API 87.1\n"
+        "Running firmware: %s %s\nCommit: %s\nBuild SDK: " PET_BUILD_SDK "\n"
         "Runtime API: not queried\nMeasured carrier / RSSI: unavailable\n"
         "Native RF verification: pending\nLearned successes: %u / 16\nPreferred: %s\nLearning SD: %s\n",
         version_get_firmware_origin(version), version_get_version(version), version_get_githash(version),
@@ -767,7 +767,7 @@ static void render_diagnostics(PetApp* app) {
         return;
     }
     if(s->active_mode == PetScannerFirmware)
-        furi_string_cat(app->content, "Requested carrier: firmware-controlled 125000 Hz\nCalculated carrier: unavailable\n");
+        furi_string_cat_printf(app->content, "Requested carrier: firmware-controlled %" PRIu32 " Hz\nCalculated carrier: unavailable\n", (uint32_t)PET_FIRMWARE_CARRIER_HZ);
     else
         furi_string_cat_printf(app->content,
             "Requested carrier: %" PRIu32 " Hz\nCalculated carrier: %.3f Hz\nTimer clock: %" PRIu32 " Hz\n"
@@ -1041,7 +1041,7 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the firmware 125kHz reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;

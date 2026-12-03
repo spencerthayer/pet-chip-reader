@@ -30,6 +30,7 @@ def run():
     tone = "\n".join(re.findall(r"static const Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
     harness = r'''
 #include "pet_core.h"
+#include "rfid/firmware_target.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -174,6 +175,8 @@ int main(void) {
         for(unsigned mode=0;mode<=4;++mode) {
             list.selected=10; app.scanner_settings.mode=mode; show_advanced(&app);
             assert(list.selected==0 && list.selected<list.count); /* Reset doesn't reset SDK viewport. */
+            if(mode==PetScannerFirmware)
+                assert(!strcmp(variable_item_list_get(&list,ScannerMode)->text,PET_FIRMWARE_STRATEGY_NAME));
             for(unsigned i=0;i<ScannerSettingCount;++i) {
                 VariableItem* item=variable_item_list_get(&list,i);
                 uint32_t expected=EventScannerSettingBase+i;
@@ -312,11 +315,12 @@ int main(void) {
     with tempfile.TemporaryDirectory(prefix="pet-settings-") as directory:
         path = Path(directory)
         (path / "settings.c").write_text(harness + labels + tone + callbacks + tests)
-        subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                        "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g",
-                        "-I", str(root / "src"), str(root / "src/pet_core.c"),
-                        str(path / "settings.c"), "-o", str(path / "settings")], check=True)
-        subprocess.run([str(path / "settings")], check=True)
+        for defines in ([], ["-DPET_FIRMWARE_UNLEASHED"]):
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g",
+                            *defines, "-I", str(root / "src"), str(root / "src/pet_core.c"),
+                            str(path / "settings.c"), "-o", str(path / "settings")], check=True)
+            subprocess.run([str(path / "settings")], check=True)
 
 
 if __name__ == "__main__":

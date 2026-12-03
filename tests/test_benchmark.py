@@ -38,6 +38,16 @@ def run():
         assert rows[0]["firmware"] == "Momentum test" and rows[0]["commit"] == "synthetic"
         assert rows[0]["firmware_first_frames"] == "1" and rows[0]["native_134_frames"] == "4"
         assert rows[0]["native_125_frames"] == "" and rows[1]["firmware_first_frames"] == ""
+        report.write_text(base.replace("125000", "134200") + "Validated detections: 1\n"
+            "Time to first detection: 1000 ms\nRunning firmware: Unleashed test\nCommit: synthetic\n\n"
+            "Firmware 134200\nSessions: 1\nDuration: 5000 ms\nFirst accepted-frame callbacks: 1\n")
+        unleashed_command = command.copy()
+        unleashed_command[unleashed_command.index("A")] = "A134"
+        result = subprocess.run(unleashed_command + ["--attempt", "synthetic-unleashed"], capture_output=True, text=True, check=True)
+        assert "A134: 1/1 validated" in result.stdout
+        with output.open(newline="") as stream:
+            last = list(csv.DictReader(stream))[-1]
+        assert last["strategy"]=="Firmware 134200" and last["firmware_first_frames"]=="1"
     print("benchmark: snapshot capture, duplicate/mode protection, failures and independently parsed summary passed")
 
 

@@ -216,7 +216,16 @@ static void test_learning(void) {
     memcpy(bad, bytes, size); bad[16 + PET_RAW_SIZE + 13] = 0;
     repair_crc(bad, size); assert(!pet_learning_decode(&decoded, bad, size));
     assert(!pet_learning_record(&learning, raw, 3, 125000, 1, 1, "mntm-012"));
-    assert(!pet_learning_record(&learning, raw, 0, 134200, 1, 1, "mntm-012"));
+    PetLearning unleashed;
+    pet_learning_init(&unleashed);
+    assert(pet_learning_record(&unleashed, raw, 0, 134200, 1, 1, "unlshd-095"));
+    assert(pet_learning_record(&unleashed, raw, 0, 125000, 2, 2, "mntm-012"));
+    uint8_t mixed[PET_LEARNING_STORE_MAX];
+    size_t mixed_size = pet_learning_encode(&unleashed, mixed, sizeof(mixed));
+    assert(mixed_size && pet_learning_decode(&decoded, mixed, mixed_size));
+    assert(decoded.count == 2 && decoded.records[0].requested_hz == 134200 &&
+        decoded.records[1].requested_hz == 125000);
+    assert(!pet_learning_record(&learning, raw, 0, 130000, 1, 1, "unlshd-095"));
     assert(!pet_learning_record(&learning, raw, 1, 125000, 1, 1, "mntm-012"));
     assert(!pet_learning_record(&learning, raw, 2, 134200, 1, 1, "mntm-012"));
     assert(!pet_learning_record(&learning, raw, 0, 125000, 1, 1, ""));

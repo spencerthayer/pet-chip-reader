@@ -1,10 +1,10 @@
 # Screens and controls
 
-Pet Chip v1.4 starts scanning when opened. **Scan on launch** defaults to **On**; press **Back** from that initial scan to reach home. Turn the setting Off to open at home next time.
+Pet Chip v1.5 supports Momentum and Unleashed and starts scanning when opened. **Scan on launch** defaults to **On**; press **Back** from that initial scan to reach home. Turn the setting Off to open at home next time.
 
 ## About these screenshots
 
-All 20 images below are actual Flipper device captures of a **documentation-only build**, using synthetic pet **Milo** and chip ID **`985000000000123`**. The documentation build uses a separate data directory and must not change production pet records. These are UI examples, not new physical-tag tests or proof of a successful v1.3/v1.4 RF read. The deferred v1.3 cat retest remains deferred.
+All 20 images below are actual Flipper device captures on **Momentum** of a **documentation-only build**, using synthetic pet **Milo** and chip ID **`985000000000123`**. Firmware 125k labels reflect Momentum; Unleashed shows Firmware 134.2k. The documentation build uses a separate data directory and must not change production pet records. These are UI examples, not physical-tag tests or validation of the new Unleashed path. The deferred v1.3 cat retest remains deferred.
 
 Tap any image to open its full-size PNG. The Flipper display is 128 by 64 pixels; long menus and text continue below the captured viewport.
 
@@ -21,7 +21,7 @@ Use **Up/Down** to select menu rows and **OK** to open them. Home has five entri
 
 | Home option | Opens |
 | --- | --- |
-| Scan Pet | Uninterrupted firmware 125 kHz scanning. |
+| Scan Pet | Uninterrupted firmware Animals ASK134 at 134200 Hz on Unleashed; ASKOnly at 125000 Hz on Momentum. |
 | Saved Pets | Saved profile list, up to 48 pets. |
 | History | Saved scan observations, newest first, up to 128. |
 | Settings | Scan behavior, notifications, display preferences, exports and Advanced. |
@@ -29,7 +29,7 @@ Use **Up/Down** to select menu rows and **OK** to open them. Home has five entri
 
 **Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. Animation and elapsed time show activity, not proximity. Continuous scan Off limits the attempt to 30 seconds.
 
-Normal scans, including launch and automatic resume, keep the firmware 125 kHz reader running without frequency switching. Saved strategies and learned preferences never redirect them. Native and adaptive tests are opt-in under Advanced and may interrupt weak reads by restarting decoder state.
+Normal scans, including launch and automatic resume, keep the target's firmware reader running without frequency switching: Unleashed Animals ASK134 at 134200 Hz, or unchanged Momentum ASKOnly at 125000 Hz. Saved strategies and learned preferences never redirect them. Native and adaptive tests are opt-in under Advanced and may interrupt weak reads by restarting decoder state. The new Unleashed path requires hardware retesting.
 
 | Feedback | Meaning |
 | --- | --- |
@@ -112,14 +112,14 @@ Advanced contains three settings and four actions:
 
 | Setting | Default | Choices and effect |
 | --- | --- | --- |
-| Scan strategy | Firmware 125k | Select one of the five strategies below for Run selected strategy only. |
+| Scan strategy | Firmware 134.2k on Unleashed; Firmware 125k on Momentum | Select one of the five strategies below for Run selected strategy only. |
 | Minimum dwell | 5 seconds | 5, 10 or 15 seconds for adaptive/alternating trials. Accepted frames may receive bounded extra time. |
 | Diagnostics | Off | Capture terminal scan snapshots automatically after hardware cleanup when enabled before a scan. |
 
 | Strategy label | Reader behavior |
 | --- | --- |
-| Auto Detect | Start with learned settings, or firmware 125 kHz when cold, then try alternatives if unproductive. Experimental and opt-in. |
-| Firmware 125k | Firmware ASKOnly reader at 125000 Hz. |
+| Auto Detect | Start with learned settings, or the target's firmware reader when cold, then try alternatives if unproductive. Experimental and opt-in. |
+| Firmware 134.2k / Firmware 125k | Unleashed Animals ASK134 at 134200 Hz / Momentum ASKOnly at 125000 Hz. |
 | Native 125k | App-owned reader at a requested 125000 Hz. |
 | Native 134.2k | App-owned reader at a requested 134200 Hz. |
 | Native alternating | App-owned reader alternating 125000 and 134200 Hz, starting at 125000 Hz. |
@@ -134,6 +134,8 @@ Advanced contains three settings and four actions:
 `diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Exports use recoverable replacement and backups. Diagnostics distinguish firmware first-frame callbacks from native per-frame counts. Unavailable CRC-failure, synchronization or RSSI data stays unavailable, not a fabricated zero or quality score. Requested/calculated frequencies are not measurements. Unsupported hardware reports an error.
 
 Learning stores up to 16 accepted reads with IDs and successful scanner settings in a separate checksummed `learning.bin`, even with profile autosave Off. Corrupt preferences remain preserved/RAM-only until explicitly reset. Reset confirmation offers **Left (Cancel)** and **Right (Reset)**; a failed save reports that the reset is only in RAM and old preferences may return after restart.
+
+Strategy indices and PET1/PSC2/PLR1 storage formats are unchanged. Learned firmware-mode records accept both 125000 and 134200 Hz across firmware changes; normal scanning always uses the installed build's firmware reader. Reviewer-reported native failures remain unresolved.
 
 ## Editing, exports and confirmations
 

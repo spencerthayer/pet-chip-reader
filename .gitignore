@@ -38,6 +38,12 @@ dist/*
 !dist/build-manifest.json
 !dist/SHA256SUMS
 !dist/pet-chip-reader-mntm-012.zip
+!dist/unleashed/
+dist/unleashed/*
+!dist/unleashed/pet_chip_reader.fap
+!dist/unleashed/build-manifest.json
+!dist/unleashed/SHA256SUMS
+!dist/unleashed/pet-chip-reader-unlshd-095.zip
 build/
 .ufbt/
 .cache/

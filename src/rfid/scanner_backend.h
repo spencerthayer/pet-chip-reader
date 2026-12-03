@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <toolbox/protocols/protocol_dict.h>
+#include "firmware_target.h"
 
 typedef enum {
     PetScannerFirmware = 0,

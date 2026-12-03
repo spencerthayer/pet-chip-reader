@@ -11,7 +11,7 @@ COLUMNS = ["configuration", "attempt", "orientation", "distance_mm", "strategy",
            "scan_duration_ms", "validated_detections", "time_to_first_ms", "frequency_switches",
            "cleanup_complete", "error", "reference_match", "measured_hz", "relative_amplitude",
            "firmware", "commit", "firmware_first_frames", "native_125_frames", "native_134_frames"]
-STRATEGIES = {"A": "Firmware 125000", "B": "Native 125000", "C": "Native 134200", "D": "Auto Detect"}
+STRATEGIES = {"A": "Firmware 125000", "A134": "Firmware 134200", "B": "Native 125000", "C": "Native 134200", "D": "Auto Detect"}
 
 
 def capture(text, args):
@@ -37,7 +37,7 @@ def capture(text, args):
         args.reference_match, args.measured_hz or "", args.relative_amplitude or "",
         values.get("Running firmware", ""), values.get("Commit", "")]))
     for key, section, counter in [
-        ("firmware_first_frames", "Firmware 125000", "First accepted-frame callbacks"),
+        ("firmware_first_frames", "Firmware (?:125000|134200)", "First accepted-frame callbacks"),
         ("native_125_frames", "Native 125000", "Accepted frames"),
         ("native_134_frames", "Native 134200", "Accepted frames"),
     ]:

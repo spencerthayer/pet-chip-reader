@@ -111,8 +111,13 @@ static PetScannerMode first_mode(const PetScannerConfig* config) {
     return config->mode;
 }
 
+static uint32_t carrier_hz(PetScannerMode mode) {
+    if(mode == PetScannerFirmware) return PET_FIRMWARE_CARRIER_HZ;
+    return mode == PetScannerNativeFDXB ? 134200u : 125000u;
+}
+
 static void session_begin(PetScanner* scanner, PetScannerMode mode) {
-    set_carrier_status(scanner, mode == PetScannerNativeFDXB ? 134200u : 125000u);
+    set_carrier_status(scanner, carrier_hz(mode));
     lock(scanner);
     scanner->status.active_mode = mode;
     scanner->status.configurations[mode].attempts++;
@@ -415,7 +420,12 @@ static bool firmware_run(PetScanner* scanner) {
         atomic_store_explicit(&scanner->firmware_result, PROTOCOL_NO, memory_order_release);
         lfrfid_worker_start_thread(worker);
         if(!interrupted(scanner)) {
-            lfrfid_worker_read_start(worker, LFRFIDWorkerReadTypeASKOnly, firmware_callback, scanner);
+#ifdef PET_FIRMWARE_UNLEASHED
+            const LFRFIDWorkerReadType read_type = LFRFIDWorkerReadTypeASK134;
+#else
+            const LFRFIDWorkerReadType read_type = LFRFIDWorkerReadTypeASKOnly;
+#endif
+            lfrfid_worker_read_start(worker, read_type, firmware_callback, scanner);
             set_state(scanner, PetScannerReading);
             while(!interrupted(scanner)) {
                 if(atomic_load_explicit(&scanner->firmware_result, memory_order_acquire) == 0) {
@@ -441,6 +451,8 @@ static int32_t scanner_thread(void* context) {
     PetScanner* scanner = context;
     furi_hal_power_insomnia_enter();
     PetScannerMode mode = first_mode(&scanner->config);
+    const PetScannerMode native_fallback = PET_FIRMWARE_CARRIER_HZ == 134200u ?
+        PetScannerNativeStandard : PetScannerNativeFDXB;
     bool detected = false;
     while(!interrupted(scanner)) {
         session_begin(scanner, mode);
@@ -459,7 +471,7 @@ static int32_t scanner_thread(void* context) {
         unlock(scanner);
         mode = scanner->config.mode == PetScannerAutomatic ?
                    (mode == PetScannerNativeFDXB ? PetScannerNativeStandard : PetScannerNativeFDXB) :
-                   (mode == PetScannerNativeFDXB ? PetScannerFirmware : PetScannerNativeFDXB);
+                   (mode == native_fallback ? PetScannerFirmware : native_fallback);
         if(!delay(scanner, PET_DROP_MS)) break;
     }
     native_stop(scanner);
@@ -547,7 +559,7 @@ bool pet_scanner_start(PetScanner* scanner, const PetScannerConfig* config) {
     lock(scanner);
     scanner->status.active_mode = first_mode(config);
     unlock(scanner);
-    set_carrier_status(scanner, first_mode(config) == PetScannerNativeFDXB ? 134200u : 125000u);
+    set_carrier_status(scanner, carrier_hz(first_mode(config)));
     scanner->thread = furi_thread_alloc_ex("PetScanner", 2048, scanner_thread, scanner);
     if(!scanner->thread) {
         atomic_store(&scanner_claimed, false);

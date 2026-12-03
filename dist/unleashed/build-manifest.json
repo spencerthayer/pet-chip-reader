@@ -1,0 +1,36 @@
+{
+  "firmware": "Unleashed",
+  "version": "unlshd-095",
+  "commit": "9c6327764c18fc8376b5941aa8bde79fe681fe8f",
+  "repository": "https://github.com/DarkFlippers/unleashed-firmware",
+  "hardware_target": "f7",
+  "api_version": "88.26",
+  "sdk_url": "https://github.com/DarkFlippers/unleashed-firmware/releases/download/unlshd-095/flipper-z-f7-sdk-unlshd-095.zip",
+  "sdk_sha256": "9b24f65db6410e2c34fb8ec85038fee579f190269f35a2d6c7d799a25c5d493b",
+  "ufbt_version": "0.2.6",
+  "toolchain_version": "39",
+  "source_date_epoch": 1794416070,
+  "application_version": "1.5",
+  "artifact": "pet_chip_reader.fap",
+  "artifact_sha256": "b6b270219e74a685fbed5d39ffcdda0ea8586c8e53dabc86cdb4e49ccf20e349",
+  "artifact_bytes": 57872,
+  "hardware_validation": "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md",
+  "scanner_modes": [
+    "Auto Detect",
+    "Firmware Compatibility",
+    "FDX-B Native",
+    "Standard Native",
+    "Native alternating"
+  ],
+  "default_scanner_mode": "Firmware Compatibility",
+  "default_carrier_hz": 134200,
+  "default_backend": "firmware_lfrfid_worker",
+  "default_strategy_name": "Firmware 134.2k",
+  "firmware_worker_read_type": "LFRFIDWorkerReadTypeASK134",
+  "cold_start_configuration": "Firmware Compatibility, 134200 Hz",
+  "native_requested_carriers_hz": [
+    125000,
+    134200
+  ],
+  "physical_carrier_measurement": "Not measured"
+}
