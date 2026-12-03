@@ -52,11 +52,11 @@ Scanning continues until a chip is identified or you cancel. During a scan, **Le
 | Feedback | What it means |
 | --- | --- |
 | Blue LED | The reader is searching. |
-| Yellow LED | Raw pulse activity, possibly noise. No sound or proximity estimate. |
+| White LED | Raw pulse activity, possibly noise. No sound or proximity estimate. |
 | Orange pulses and quiet rapid beeps | A frame passed the decoder checks. **Hold still** while repeat validation finishes; the ID is not yet confirmed. |
 | Green LED, tones and vibration | A complete identifier passed repeated-frame validation. |
 
-Sound, vibration and LEDs can each be switched off in Settings. Orange pulses and 25 ms quiet beeps repeat every 300 ms while a decoder-accepted frame is recent, for at most two seconds without another exported frame. A quick read may go straight to green. Neither yellow nor orange measures distance or signal strength; orange is not proof of a chip until the ID turns green.
+Sound, vibration and LEDs can each be switched off in Settings. Orange pulses and 25 ms quiet beeps repeat every 300 ms while a decoder-accepted frame is recent, for at most two seconds without another exported frame. A quick read may go straight to green. Neither white nor orange measures distance or signal strength; orange is not proof of a chip until the ID turns green.
 
 The app reads **FDX-B only**, not FDX-A or HDX. Details include the full ID with leading zeros, country or manufacturer allocation, national number, animal/extra-data flags and raw decoded bytes. Temperature appears only when the chip and firmware support it. It is not a clinical measurement.
 

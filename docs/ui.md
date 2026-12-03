@@ -34,7 +34,7 @@ Normal scans, including launch and automatic resume, keep the firmware 125 kHz r
 | Feedback | Meaning |
 | --- | --- |
 | Blue LED | Searching. |
-| Yellow LED | Coarse activity, possibly noise; no sound or proximity measurement. |
+| White LED | Coarse activity, possibly noise; no sound or proximity measurement. |
 | Orange pulses and quiet rapid beeps | Recent decoder-accepted frame: **hold still** for repeat validation. Not yet a confirmed identifier. |
 | Green LED, C5/E5/G5 melody, 250 ms vibration | An identifier passed repeated-frame validation. Independent app and system notification settings apply. |
 

@@ -50,7 +50,8 @@ static const NotificationMessage message_note_c5={.type=1}, message_note_e5={.ty
     message_delay_250={.type=4,.data.delay.length=250}, message_sound_off={.type=2},
     message_vibro_on={.type=3}, message_vibro_off={.type=3};
 static const NotificationMessage message_blue_0={0};
-static const NotificationSequence sequence_blink_start_blue={0}, sequence_blink_start_yellow={0},
+static const NotificationMessage message_blink_start_10={0}, message_blink_set_color_white={0}, message_do_not_reset={0};
+static const NotificationSequence sequence_blink_start_blue={0},
     sequence_blink_stop={0}, sequence_blink_green_100={0};
 static uint32_t test_now;
 static uint32_t now_ms(void) { return test_now; }
@@ -205,7 +206,7 @@ int main(void) {
     for(unsigned i=0;i<10;++i) update_scan_led(&app);
     assert(notification_count==1); /* Captured edges alone do not qualify a signal. */
     app.scanner_status.signal_sensed=true; update_scan_led(&app);
-    assert(notification_count==2 && notifications[1]==&sequence_blink_start_yellow);
+    assert(notification_count==2 && notifications[1]==&sequence_blink_start_white);
     app.scanner_status.frame_sensed=true; update_scan_led(&app);
     assert(notification_count==4 && notifications[2]==&sequence_blink_stop && notifications[3]==&scan_orange);
     app.scanner_status.signal_sensed=false;

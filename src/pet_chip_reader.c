@@ -307,6 +307,10 @@ static void stop_scan_led(PetApp* app) {
     app->scan_led_hz = 0;
 }
 
+static const NotificationSequence sequence_blink_start_white = {
+    &message_blink_start_10, &message_blink_set_color_white, &message_do_not_reset, NULL,
+};
+
 static const NotificationMessage orange_red = {
     .type = NotificationMessageTypeLedRed, .data.led.value = 255,
 };
@@ -342,8 +346,9 @@ static void update_scan_led(PetApp* app) {
     }
     if(app->scan_led && app->scan_led_hz != status->requested_hz) stop_scan_led(app);
     /* Orange means recent decoder acceptance, not proximity or a complete ID. */
-    const NotificationSequence* sequence = frame ? &scan_orange :
-        status->signal_sensed ? &sequence_blink_start_yellow : &sequence_blink_start_blue;
+    const NotificationSequence* sequence = &sequence_blink_start_blue;
+    if(frame) sequence = &scan_orange;
+    else if(status->signal_sensed) sequence = &sequence_blink_start_white;
     if(app->scan_led != sequence) {
         if(frame || app->scan_led == &scan_orange) stop_scan_led(app);
         app->scan_led = sequence;
