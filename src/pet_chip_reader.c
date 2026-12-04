@@ -4,6 +4,7 @@
 #include <furi_hal.h>
 #include <furi_hal_adc.h>
 #include "rfid/relative_signal.h"
+#include "rfid/pin_capture.h"
 #include <gui/gui.h>
 #include <gui/view_dispatcher.h>
 #include <gui/elements.h>
@@ -35,6 +36,8 @@
 #define PET_LEARNING_FILE PET_DIR "/learning.bin"
 #define PET_LEARNING_BACKUP PET_DIR "/learning.bak"
 #define PET_LEARNING_TEMP PET_DIR "/learning.tmp"
+#define PET_PIN_FILE PET_DIR "/pin_capture.csv"
+#define PET_PIN_BACKUP PET_DIR "/pin_capture.bak"
 #define AAHA_URL "https://www.aaha.org/for-veterinary-professionals/microchip-search/"
 
 enum { ViewMenu, ViewScan, ViewWidget, ViewSettings, ViewInput, ViewText, ViewCount };
@@ -42,7 +45,7 @@ typedef enum {
     PageHome, PageScan, PageResult, PageActions, PageProfiles, PageHistory,
     PageProfile, PageDetails, PageLookup, PageSettings, PageExport, PageInput,
     PageConfirmDelete, PageConfirmClear, PageMessage, PageDiagnostics,
-    PageAdvanced, PageConfirmLearning,
+    PageAdvanced, PageConfirmLearning, PagePinMenu, PagePinCapture,
 } PetPage;
 enum {
     EventScan = 1, EventProfiles, EventHistory, EventSettings, EventHelp,
@@ -50,8 +53,9 @@ enum {
     EventDelete, EventConfirm, EventExport, EventCsv, EventJson, EventClear,
     EventEditDone, EventResultBack, EventDiagnostics, EventDiagnosticExport,
     EventProfileActions, EventAdvanced, EventManualScan, EventResetLearning, EventStartup,
+    EventPinCapture, EventPinHelp, EventPinNewFile,
     EventScannerSettingBase = 500,
-    EventProfileBase = 100, EventHistoryBase = 200, EventSettingBase = 400,
+    EventProfileBase = 100, EventHistoryBase = 200, EventSettingBase = 400, EventPinConditionBase = 700,
 };
 enum { ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount };
 typedef struct {
@@ -60,6 +64,33 @@ typedef struct {
     uint8_t lines; /* 0..10 from relative modulation, not distance. */
     uint8_t percent;
 } ScanModel;
+/* Each carrier condition records this long per source; summaries skip the settle time. */
+#define PIN_SEGMENT_MS 4000u
+#define PIN_SETTLE_MS 1000u
+#define PIN_STEADY_MAX 48u
+typedef struct {
+    bool active;
+    bool source_running;
+    uint8_t condition;
+    uint8_t segment; /* Index into the condition's source list. */
+    uint8_t steady; /* Bursts after the settle time, summarized on screen. */
+    uint32_t segment_ms;
+    uint32_t source_ms; /* Reader restarts after each validated read reset this. */
+    uint32_t bursts;
+    uint32_t decodes;
+    uint32_t restarts;
+    uint32_t run_epoch;
+    uint32_t run_seq;
+    uint32_t low_rail;
+    uint32_t low_bursts;
+    uint32_t found_ms; /* Search: time of the first validated read. */
+    uint32_t frame_bursts;
+    File* file;
+    uint16_t* samples;
+    uint32_t* offsets;
+    FuriString* summary;
+    uint16_t p2[PIN_STEADY_MAX], p98[PIN_STEADY_MAX], min[PIN_STEADY_MAX], max[PIN_STEADY_MAX];
+} PinCapture;
 typedef struct {
     ViewDispatcher* dispatcher;
     Gui* gui;
@@ -109,6 +140,8 @@ typedef struct {
     PetRelativeSignal relative;
     uint32_t relative_at_ms;
     uint32_t signal_click_ms;
+    PinCapture pin;
+    uint32_t pin_runs;
     char temperature[32];
     char edit[PET_NOTES_SIZE];
     char status[80];
@@ -128,6 +161,7 @@ static void show_advanced(PetApp* app);
 static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode);
 static void show_diagnostics(PetApp* app);
 static void persist_diagnostics(PetApp* app);
+static void show_pin_menu(PetApp* app);
 
 static uint32_t now_ms(void) {
     return (uint32_t)((uint64_t)furi_get_tick() * 1000u / furi_kernel_get_tick_frequency());
@@ -497,7 +531,7 @@ static void scan_draw(Canvas* canvas, void* context) {
     char elapsed[40];
     snprintf(elapsed, sizeof(elapsed), "Searching... %lus", (unsigned long)model->seconds);
     canvas_draw_str_aligned(canvas, 64, 20, AlignCenter, AlignBottom, elapsed);
-    /* Side lines are relative modulation swing, not RSSI or distance. */
+    /* Side lines are carrier-peak drop, not RSSI or distance. */
     canvas_draw_rframe(canvas, 47, 24, 34, 16, 7);
     canvas_draw_line(canvas, 55, 25, 55, 39);
     canvas_draw_line(canvas, 73, 25, 73, 39);
@@ -706,7 +740,7 @@ static void settings_enter(void* context, uint32_t index) {
             variable_item_set_current_value_index(item, (variable_item_get_current_value_index(item) + 1) % count);
             setting_changed(item);
         } else {
-            static const uint32_t events[] = {EventManualScan, EventDiagnostics, EventDiagnosticExport, EventResetLearning};
+            static const uint32_t events[] = {EventManualScan, EventDiagnostics, EventDiagnosticExport, EventResetLearning, EventPinCapture};
             if(index - ScannerSettingCount < COUNT_OF(events)) send_event(app, events[index - ScannerSettingCount]);
         }
     } else if(index <= PET_SETTINGS_COUNT) {
@@ -763,6 +797,7 @@ static void show_advanced(PetApp* app) {
     variable_item_list_add(app->settings, "View scan diagnostics", 1, NULL, app);
     variable_item_list_add(app->settings, "Export scan diagnostics", 1, NULL, app);
     variable_item_list_add(app->settings, "Reset learned preferences", 1, NULL, app);
+    variable_item_list_add(app->settings, "Pin capture (raw ADC)", 1, NULL, app);
     /* The SDK growable array can relocate on every append. */
     for(unsigned i = 0; i < ScannerSettingCount; ++i)
         app->scanner_items[i] = variable_item_list_get(app->settings, i);
@@ -819,13 +854,13 @@ static void render_diagnostics(PetApp* app) {
         "Scan duration: %" PRIu32 " ms\nValidated detections: %" PRIu32 "\n"
         "Frequency switches: %" PRIu32 "\nInit/acquisition error: %s\n"
         "Cancellation requested: %s\nCleanup complete: %s\n"
-        "Relative modulation: %u%%\nSwing / floor / ceiling counts: %u / %u / %u\n"
-        "Not RSSI or distance. Comparable only on this Flipper and tag.\n",
+        "Carrier peak drop: %u%%\nPeak / opening peak counts: %u / %u\n"
+        "Not RSSI or distance. Trough samples are ignored. 100%% is the peak falling halfway to zero.\n",
         modes[s->mode], modes[s->active_mode], states[s->state], s->scan_duration_ms,
         s->validated_detections, s->frequency_switches, s->error[0] ? s->error : "none reported",
         app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no",
-        (unsigned)(app->relative.smoothed + 0.5f), app->relative.last_pp,
-        app->relative.floor_pp, app->relative.ceil_pp);
+        (unsigned)(app->relative.smoothed + 0.5f), app->relative.last_peak,
+        app->relative.baseline);
     if(s->validated_detections)
         furi_string_cat_printf(app->content, "Time to first detection: %" PRIu32 " ms\n", s->time_to_first_ms);
     if(!app->scan_diagnostics) {
@@ -944,12 +979,277 @@ static void export_diagnostics(PetApp* app) {
         "Diagnostics export failed. Check SD.", PageAdvanced);
 }
 
+typedef struct {
+    const char* slug;
+    const char* label;
+    bool carrier;
+    bool search; /* Reader only, no time limit; ends shortly after the first validated read. */
+} PinCondition;
+static const PinCondition pin_conditions[] = {
+    {"carrier_off", "1. Carrier off, no chip", false, false},
+    {"no_chip", "2. Carrier on, no chip", true, false},
+    {"hand", "3. Hand on back, no chip", true, false},
+    {"search", "4. Search animal until read", false, true},
+    {"chip_0cm", "5. Chip touching", true, false},
+    {"chip_1cm", "6. Chip 1 cm", true, false},
+    {"chip_2cm", "7. Chip 2 cm", true, false},
+    {"chip_3cm", "8. Chip 3 cm", true, false},
+    {"chip_5cm", "9. Chip 5 cm", true, false},
+};
+/* After the first read, a search keeps recording this long at the found spot. */
+#define PIN_SEARCH_TAIL_MS 3000u
+/* Carrier only first: it shows the pin without the comparator or worker. */
+static const PetPinSource pin_carrier_sources[] = {PetPinSourceCarrier, PetPinSourceReader};
+static const char* const pin_source_labels[] = {"Carrier off", "Carrier only", "Scan Pet reader"};
+
+static unsigned pin_source_count(const PinCapture* pin) {
+    return pin_conditions[pin->condition].carrier ? COUNT_OF(pin_carrier_sources) : 1u;
+}
+static PetPinSource pin_source(const PinCapture* pin) {
+    const PinCondition* condition = &pin_conditions[pin->condition];
+    if(condition->search) return PetPinSourceReader;
+    return condition->carrier ? pin_carrier_sources[pin->segment] : PetPinSourceOff;
+}
+
+static void show_pin_menu(PetApp* app) {
+    menu_begin(app, PagePinMenu, "Pin capture (raw ADC)");
+    for(unsigned i = 0; i < COUNT_OF(pin_conditions); ++i)
+        menu_item(app, pin_conditions[i].label, EventPinConditionBase + i);
+    menu_item(app, "How to capture", EventPinHelp);
+    menu_item(app, "New file (keeps one .bak)", EventPinNewFile);
+    menu_show(app);
+}
+
+static void pin_render_progress(PetApp* app, uint32_t now) {
+    PinCapture* pin = &app->pin;
+    PetPinSource source = pin_source(pin);
+    uint32_t elapsed = pin->source_running ? (uint32_t)(now - pin->segment_ms) / 1000u : 0;
+    if(pin_conditions[pin->condition].search) {
+        furi_string_printf(app->content, "%s\n%lus searching, %lu bursts\nFrame bursts: %lu\nValidated reads: %lu\n%s",
+            pin_conditions[pin->condition].label, (unsigned long)elapsed, (unsigned long)pin->bursts,
+            (unsigned long)pin->frame_bursts, (unsigned long)pin->decodes,
+            pin->decodes ? "Found. Hold still 3 s.\n" : "Move slowly. Orange = frames.\nA read ends the row. Back cancels.\n");
+        text_box_set_text(app->text, furi_string_get_cstr(app->content));
+        return;
+    }
+    furi_string_printf(app->content, "%s\nSource %u/%u: %s\n%lus of %lus, %lu bursts\n",
+        pin_conditions[pin->condition].label, pin->segment + 1u, pin_source_count(pin),
+        pin_source_labels[source], (unsigned long)elapsed, (unsigned long)(PIN_SEGMENT_MS / 1000u),
+        (unsigned long)pin->bursts);
+    if(source == PetPinSourceReader)
+        furi_string_cat_printf(app->content, "Validated reads: %lu\n", (unsigned long)pin->decodes);
+    furi_string_cat(app->content, "Hold still. Back cancels.\n");
+    text_box_set_text(app->text, furi_string_get_cstr(app->content));
+}
+
+static void pin_capture_finish(PetApp* app, const char* error) {
+    PinCapture* pin = &app->pin;
+    pet_scanner_stop(app->worker);
+    signal_meter_stop(app);
+    backlight_hold(app, false);
+    stop_scan_led(app);
+    app->frame_feedback_active = false;
+    if(!storage_file_close(pin->file) && !error) error = "SD close failed";
+    storage_file_free(pin->file);
+    free(pin->samples);
+    free(pin->offsets);
+    pin->file = NULL;
+    pin->samples = NULL;
+    pin->offsets = NULL;
+    pin->active = false;
+    if(error)
+        furi_string_printf(app->content, "Pin capture stopped: %s\nRows already written stay in\napps_data/pet_chip_reader/pin_capture.csv\n\n", error);
+    else
+        furi_string_printf(app->content, "Saved: %s\nAppended to apps_data/\npet_chip_reader/pin_capture.csv\n\n", pin_conditions[pin->condition].label);
+    furi_string_cat(app->content, pin->summary);
+    furi_string_cat(app->content, "\nMedians of steady bursts, 1 s after each source starts. Counts are 12-bit over 2.048 V. "
+        "Compare rows with scripts/analyze_pin_capture.py on a computer. Not RSSI or distance.");
+    furi_string_free(pin->summary);
+    pin->summary = NULL;
+    show_text(app, PageMessage, PagePinMenu);
+}
+
+static void pin_start_failed(PetApp* app) {
+    PetScannerStatus status;
+    pet_scanner_get_status(app->worker, &status);
+    char error[sizeof(status.error)];
+    snprintf(error, sizeof(error), "%s", status.error[0] ? status.error : "source did not start");
+    pin_capture_finish(app, error);
+}
+
+static bool pin_source_start(PetApp* app, PetPinSource source) {
+    if(source == PetPinSourceCarrier) return pet_scanner_carrier_start(app->worker, PET_FIRMWARE_CARRIER_HZ);
+    if(source == PetPinSourceReader) {
+        PetScannerConfig config = {.mode = PetScannerFirmware, .timeout_ms = 0};
+        return pet_scanner_start(app->worker, &config);
+    }
+    return true;
+}
+
+static void pin_segment_summary(PinCapture* pin) {
+    PetPinSource source = pin_source(pin);
+    if(pin_conditions[pin->condition].search) {
+        uint32_t found = pin->decodes ? pin->found_ms - pin->segment_ms : 0;
+        furi_string_cat_printf(pin->summary, "Search: %lu bursts, %lu with decoder frames\n time to first read %lu.%lus\n",
+            (unsigned long)pin->bursts, (unsigned long)pin->frame_bursts,
+            (unsigned long)(found / 1000u), (unsigned long)(found % 1000u / 100u));
+        return;
+    }
+    furi_string_cat_printf(pin->summary, "%s: %u steady bursts\n", pin_source_labels[source], pin->steady);
+    if(pin->steady) {
+        uint32_t samples = (uint32_t)pin->steady * PET_PIN_SAMPLES;
+        furi_string_cat_printf(pin->summary, " p2 %u  p98 %u\n min %u  max %u\n low-rail bursts %lu, samples %lu%%\n",
+            pet_pin_median(pin->p2, pin->steady), pet_pin_median(pin->p98, pin->steady),
+            pet_pin_median(pin->min, pin->steady), pet_pin_median(pin->max, pin->steady),
+            (unsigned long)pin->low_bursts, (unsigned long)(pin->low_rail * 100u / samples));
+    }
+    if(source == PetPinSourceReader)
+        furi_string_cat_printf(pin->summary, " validated reads %lu, restarts %lu\n",
+            (unsigned long)pin->decodes, (unsigned long)pin->restarts);
+}
+
+static void pin_capture_tick(PetApp* app, uint32_t now) {
+    PinCapture* pin = &app->pin;
+    PetPinSource source = pin_source(pin);
+    if(!pin->source_running) {
+        if(!pin_source_start(app, source)) { pin_start_failed(app); return; }
+        pin->source_running = true;
+        pin->segment_ms = now;
+        pin->source_ms = now;
+        pin->bursts = pin->decodes = pin->restarts = 0;
+        pin->low_rail = pin->low_bursts = 0;
+        pin->found_ms = pin->frame_bursts = 0;
+        pin->steady = 0;
+    }
+    bool search = pin_conditions[pin->condition].search;
+    bool ready = true;
+    bool frame = false;
+    if(source == PetPinSourceReader) {
+        ProtocolId protocol;
+        if(pet_scanner_take_result(app->worker, &protocol) && !pin->decodes++ && search) {
+            pin->found_ms = now;
+            notify_result(app);
+        }
+        PetScannerStatus status;
+        pet_scanner_get_status(app->worker, &status);
+        if(status.state == PetScannerError) { pin_capture_finish(app, status.error); return; }
+        if(search) {
+            /* Same orange/chirp frame feedback as Scan Pet, so the search is a typical one. */
+            app->scanner_status = status;
+            update_scan_led(app);
+        }
+        if(status.cleanup_complete) {
+            /* A validated read ends the reader session. Restart it so the carrier keeps running. */
+            pet_scanner_stop(app->worker);
+            if(!pin_source_start(app, source)) { pin_start_failed(app); return; }
+            pin->restarts++;
+            pin->source_ms = now;
+            ready = false;
+        } else {
+            ready = status.state == PetScannerReading;
+            frame = status.frame_sensed;
+        }
+    }
+    if(ready) {
+        uint32_t start = furi_hal_cortex_timer_get(0).start;
+        for(unsigned i = 0; i < PET_PIN_SAMPLES; ++i) {
+            pin->offsets[i] = furi_hal_cortex_timer_get(0).start - start;
+            pin->samples[i] = furi_hal_adc_read(app->adc, FuriHalAdcChannel14);
+        }
+        PetPinBurst burst = {
+            .run_epoch = pin->run_epoch, .run_seq = pin->run_seq,
+            .condition = pin_conditions[pin->condition].slug, .source = source,
+            .carrier_hz = source == PetPinSourceOff ? 0 : PET_FIRMWARE_CARRIER_HZ,
+            .burst = pin->bursts, .source_ms = now - pin->source_ms, .decodes = pin->decodes,
+            .frame_sensed = frame, .cpu_hz = SystemCoreClock,
+        };
+        if(!pet_pin_write_burst(&burst, pin->samples, pin->offsets, PET_PIN_SAMPLES, export_write, pin->file)) {
+            pin_capture_finish(app, "SD write failed");
+            return;
+        }
+        pin->bursts++;
+        pin->frame_bursts += frame;
+        if((uint32_t)(now - pin->source_ms) >= PIN_SETTLE_MS && pin->steady < PIN_STEADY_MAX) {
+            PetPinStats stats;
+            pet_pin_stats(pin->samples, PET_PIN_SAMPLES, &stats);
+            pin->p2[pin->steady] = stats.p2;
+            pin->p98[pin->steady] = stats.p98;
+            pin->min[pin->steady] = stats.min;
+            pin->max[pin->steady] = stats.max;
+            pin->low_rail += stats.low_rail;
+            pin->low_bursts += stats.min <= PET_PIN_LOW_RAIL;
+            pin->steady++;
+        }
+    }
+    bool done = search ? pin->decodes && (uint32_t)(now - pin->found_ms) >= PIN_SEARCH_TAIL_MS :
+                         (uint32_t)(now - pin->segment_ms) >= PIN_SEGMENT_MS;
+    if(done) {
+        pin_segment_summary(pin);
+        pet_scanner_stop(app->worker);
+        pin->source_running = false;
+        if(++pin->segment >= pin_source_count(pin)) { pin_capture_finish(app, NULL); return; }
+    }
+    pin_render_progress(app, now);
+}
+
+static void pin_capture_begin(PetApp* app, unsigned condition) {
+    stop_worker(app);
+    pet_scan_cancel(&app->scan);
+    if(!app->worker) {
+        show_message(app, "Firmware FDX-B decoder unavailable or incompatible. Install the app built for this firmware/SDK.", PagePinMenu);
+        return;
+    }
+    PinCapture* pin = &app->pin;
+    storage_common_mkdir(app->storage, PET_DIR);
+    pin->file = storage_file_alloc(app->storage);
+    bool ok = storage_file_open(pin->file, PET_PIN_FILE, FSAM_WRITE, FSOM_OPEN_APPEND);
+    if(ok && !storage_file_size(pin->file)) ok = pet_pin_write_header(export_write, pin->file);
+    if(!ok) {
+        if(storage_file_is_open(pin->file)) storage_file_close(pin->file);
+        storage_file_free(pin->file);
+        pin->file = NULL;
+        show_message(app, "Cannot write apps_data/pet_chip_reader/pin_capture.csv. Check SD.", PagePinMenu);
+        return;
+    }
+    /* Capture reuses the scanner object. Keep its sessions out of scan diagnostics. */
+    app->scan_attempted = false;
+    pin->samples = malloc(PET_PIN_SAMPLES * sizeof(uint16_t));
+    pin->offsets = malloc(PET_PIN_SAMPLES * sizeof(uint32_t));
+    pin->summary = furi_string_alloc();
+    pin->condition = condition;
+    pin->segment = 0;
+    pin->source_running = false;
+    pin->bursts = pin->decodes = 0;
+    pin->run_epoch = timestamp();
+    pin->run_seq = ++app->pin_runs;
+    if(!app->adc) app->adc = furi_hal_adc_acquire();
+    /* Must match the PET_PIN_ADC_* CSV columns. */
+    furi_hal_adc_configure_ex(app->adc, FuriHalAdcScale2048, FuriHalAdcClockSync64,
+        FuriHalAdcOversampleNone, FuriHalAdcSamplingtime24_5);
+    pin->active = true;
+    backlight_hold(app, true);
+    pin_render_progress(app, now_ms());
+    show_text(app, PagePinCapture, PagePinMenu);
+}
+
+static void pin_new_file(PetApp* app) {
+    if(!exists(app, PET_PIN_FILE)) {
+        show_message(app, "No capture file yet.", PagePinMenu);
+        return;
+    }
+    storage_common_remove(app->storage, PET_PIN_BACKUP);
+    bool ok = storage_common_rename(app->storage, PET_PIN_FILE, PET_PIN_BACKUP) == FSE_OK;
+    show_message(app, ok ? "New capture file started.\nThe previous file is now\npin_capture.bak; any older\n.bak was replaced." :
+        "Could not rename pin_capture.csv. Check SD.", PagePinMenu);
+}
+
 static void go_back(PetApp* app, PetPage page) {
     if(page == PageProfile) show_profile(app);
     else if(page == PageProfiles) show_profiles(app);
     else if(page == PageHistory) show_history(app);
     else if(page == PageSettings) show_settings(app);
     else if(page == PageAdvanced) show_advanced(app);
+    else if(page == PagePinMenu) show_pin_menu(app);
     else if(page == PageActions) show_actions(app);
     else if(page == PageExport) {
         menu_begin(app, PageExport, "Export (replaces old export)");
@@ -958,6 +1258,10 @@ static void go_back(PetApp* app, PetPage page) {
 }
 static bool back_callback(void* context) {
     PetApp* app = context;
+    if(app->pin.active) {
+        pin_capture_finish(app, "cancelled with Back");
+        return true;
+    }
     stop_worker(app);
     pet_scan_cancel(&app->scan);
     switch(app->page) {
@@ -967,6 +1271,7 @@ static bool back_callback(void* context) {
     case PageInput: case PageConfirmDelete: show_profile(app); break;
     case PageConfirmClear: case PageExport: show_settings(app); break;
     case PageAdvanced: case PageConfirmLearning: show_settings(app); break;
+    case PagePinMenu: show_advanced(app); break;
     case PageDetails: case PageLookup: case PageMessage: case PageDiagnostics: go_back(app, app->return_page); break;
     default: show_home(app); break;
     }
@@ -1023,6 +1328,10 @@ static bool custom_callback(void* context, uint32_t event) {
         }
         return true;
     }
+    if(event >= EventPinConditionBase && event < EventPinConditionBase + COUNT_OF(pin_conditions)) {
+        pin_capture_begin(app, event - EventPinConditionBase);
+        return true;
+    }
     switch(event) {
     case EventProfileActions: show_profile_actions(app); break;
     case EventScan: start_scan(app, true); break;
@@ -1048,6 +1357,23 @@ static bool custom_callback(void* context, uint32_t event) {
         show_text(app, PageLookup, app->page); break;
     case EventDiagnostics: show_diagnostics(app); break;
     case EventDiagnosticExport: export_diagnostics(app); break;
+    case EventPinCapture: show_pin_menu(app); break;
+    case EventPinNewFile: pin_new_file(app); break;
+    case EventPinHelp:
+        furi_string_set(app->content,
+            "Records raw ADC bursts from the RFID receive pin (PC5) to apps_data/pet_chip_reader/pin_capture.csv. "
+            "Each carrier row records 4 s with the carrier only, then 4 s with the Scan Pet reader. "
+            "Row 1 records 4 s with everything off. Row 4 runs the Scan Pet reader with no time limit and ends 3 s after the first validated read.\n\n"
+            "Set up first, choose the row, then hold still until it finishes:\n"
+            "1-2. Flipper on a desk, no chip or metal within 30 cm.\n"
+            "3. Palm flat on the back, no chip.\n"
+            "4. Search the animal as with Scan Pet. When it reads, hold still at that spot.\n"
+            "5-9. Chip centred under the back at that distance. Use a ruler or spacers.\n\n"
+            "Run 1-3, then 4, then 5-9. Repeat a row to add bursts. Copy the CSV to a computer and run:\n"
+            "python3 scripts/analyze_pin_capture.py pin_capture.csv\n\n"
+            "Diagnostic data only. Not RSSI or distance.");
+        show_text(app, PageMessage, PagePinMenu);
+        break;
     case EventSave: {
         app->profile = pet_profile_find(app->db, app->tag.raw);
         if(!app->detection_recorded) {
@@ -1107,7 +1433,7 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% are modulation swing on this Flipper, not RSSI or distance. Zero is the opening carrier swing. 100%% is the pin's full range, not a tag against the antenna.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% show how far the carrier peak has fallen below the opening reading. They are not RSSI or distance. The carrier trough is ignored. 100%% means the peak fell halfway to zero, not that a tag is touching the antenna.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;
@@ -1123,9 +1449,9 @@ static void sample_relative(PetApp* app, uint32_t now) {
     uint16_t* samples = app->signal_samples;
     for(unsigned i = 0; i < PET_SIGNAL_SAMPLES; ++i)
         samples[i] = furi_hal_adc_read(app->adc, FuriHalAdcChannel14);
-    uint16_t swing = pet_signal_peak_to_peak(samples, PET_SIGNAL_SAMPLES);
+    uint16_t peak = pet_signal_carrier_peak(samples, PET_SIGNAL_SAMPLES);
     uint32_t dt = app->relative_at_ms ? now - app->relative_at_ms : 100;
-    pet_signal_observe(&app->relative, swing, dt);
+    pet_signal_observe(&app->relative, peak, dt);
     app->relative_at_ms = now;
     float percent = app->relative.smoothed;
     bool frame = app->scanner_status.frame_sensed;
@@ -1142,6 +1468,10 @@ static void sample_relative(PetApp* app, uint32_t now) {
 static void tick_callback(void* context) {
     PetApp* app = context;
     uint32_t now = now_ms();
+    if(app->pin.active) {
+        pin_capture_tick(app, now);
+        return;
+    }
     ProtocolId protocol;
     if(app->scan.state == PetScanning && pet_scanner_take_result(app->worker, &protocol)) {
         stop_worker(app);

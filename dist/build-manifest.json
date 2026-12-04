@@ -12,8 +12,8 @@
   "source_date_epoch": 1767224159,
   "application_version": "1.5",
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "b1c335efe0d11433a02a82d007f3834597d8e1520f3c0c9e1d0984a60d3b8d7c",
-  "artifact_bytes": 62856,
+  "artifact_sha256": "5a1b09ed849d45684a847e96f3e710ba014bc5f7fe70e07abc0917508fe054f0",
+  "artifact_bytes": 71868,
   "hardware_validation": "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md",
   "scanner_modes": [
     "Auto Detect",

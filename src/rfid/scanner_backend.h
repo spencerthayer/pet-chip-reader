@@ -77,6 +77,10 @@ typedef struct PetScanner PetScanner;
 PetScanner* pet_scanner_alloc(ProtocolDict* dict);
 bool pet_scanner_start(PetScanner* scanner, const PetScannerConfig* config);
 void pet_scanner_stop(PetScanner* scanner);
+/* Carrier only, for pin diagnostics: no comparator capture, decoder or thread.
+ * Same claim and busy-timer checks as a scan. State is Reading once the carrier
+ * runs. pet_scanner_stop turns it off and resets the pins. */
+bool pet_scanner_carrier_start(PetScanner* scanner, uint32_t hz);
 void pet_scanner_free(PetScanner* scanner);
 bool pet_scanner_take_result(PetScanner* scanner, ProtocolId* protocol);
 void pet_scanner_get_status(PetScanner* scanner, PetScannerStatus* status);

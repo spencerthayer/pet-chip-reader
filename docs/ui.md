@@ -27,7 +27,7 @@ Use **Up/Down** to select menu rows and **OK** to open them. Home has five entri
 | Settings | Scan behavior, notifications, display preferences, exports and Advanced. |
 | Help / storage status | Scanning limits, storage capacity and current storage/unsaved-change status. |
 
-**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. The side lines and `rel` percentage are modulation swing for this scan, not RSSI or distance. The screen backlight stays on while a scan is running. Continuous scan Off limits the attempt to 30 seconds.
+**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. The side lines and `rel` percentage are the drop in the carrier peak for this scan, not RSSI or distance. The screen backlight stays on while a scan is running. Continuous scan Off limits the attempt to 30 seconds.
 
 Normal scans, including launch and automatic resume, keep the target's firmware reader running without frequency switching: Unleashed Animals ASK134 at 134200 Hz, or unchanged Momentum ASKOnly at 125000 Hz. Saved strategies and learned preferences never redirect them. Native and adaptive tests are opt-in under Advanced and may interrupt weak reads by restarting decoder state. The new Unleashed path requires hardware retesting.
 
@@ -39,7 +39,7 @@ Normal scans, including launch and automatic resume, keep the target's firmware 
 | Orange pulses and quiet rapid beeps | Recent decoder-accepted frame: **hold still** for repeat validation. Not yet a confirmed identifier. |
 | Green LED, C5/E5/G5 melody, 250 ms vibration | An identifier passed repeated-frame validation. Independent app and system notification settings apply. |
 
-Raw activity does not beep or vibrate. Orange uses red 255 / green 48 / blue 0 for 100 ms pulses and an 880 Hz, 8%-volume, 25 ms chirp every 300 ms. Sound and LED settings work independently; system volume still applies. Feedback expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. `rel` is not proximity, confidence, or percent complete. Zero is the carrier swing from the start of the scan. 100% is the pin's full range. A rising percentage means the swing is above that opening measurement, on a log scale. An empty desk stays low. Sound, when enabled, clicks faster as that percentage rises. The click is off while an accepted frame is chirping. Cancellation, error, switching and exit stop scan feedback; an already queued pulse/chirp finishes within its short sequence. Actual LED hue and sound level still need hardware review.
+Raw activity does not beep or vibrate. Orange uses red 255 / green 48 / blue 0 for 100 ms pulses and an 880 Hz, 8%-volume, 25 ms chirp every 300 ms. Sound and LED settings work independently; system volume still applies. Feedback expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. `rel` is not proximity, confidence, or percent complete. Zero is the carrier peak at the start of the scan. The trough is ignored, and a drop has to stay down through the median before it counts. 100% means the peak fell halfway to zero. An empty desk stays at zero. Sound, when enabled, clicks faster as that percentage rises. The click is off while an accepted frame is chirping. Cancellation, error, switching and exit stop scan feedback; an already queued pulse/chirp finishes within its short sequence. Actual LED hue and sound level still need hardware review.
 
 The result shows the ID, allocation information and saved pet name when their display settings allow it. **OK (Details)** opens the four-item actions menu below, rather than jumping directly into raw fields. **Right (Scan)** scans again; **Back** returns home. Auto resume waits three seconds after a result; opening the actions menu cancels that pending restart.
 
@@ -109,7 +109,7 @@ The remaining Settings rows are **Advanced / diagnostics**, **Export history**, 
 
 ### Advanced / diagnostics
 
-Advanced contains three settings and four actions:
+Advanced contains three settings and five actions:
 
 | Setting | Default | Choices and effect |
 | --- | --- | --- |
@@ -131,6 +131,9 @@ Advanced contains three settings and four actions:
 | View scan diagnostics | View current diagnostics, or load the saved validated read after reopening; use the latest attempt if no saved read exists. |
 | Export scan diagnostics | Save the current session's scan report. With no scan in this session, leave existing reports untouched. |
 | Reset learned preferences | Open a confirmation before resetting learned scan order. Profiles and history stay. |
+| Pin capture (raw ADC) | Open the raw pin capture list. Each row records labelled ADC bursts from the RFID receive pin to `pin_capture.csv`. |
+
+Pin capture is a diagnostic for the question of whether the receive pin carries any chip-dependent signal. Its list has nine condition rows: **Carrier off**, **Carrier on, no chip**, **Hand on back**, **Search animal until read**, and a chip touching, at 1, 2, 3 and 5 cm. The search row runs only the Scan Pet reader, with its usual orange frame feedback, has no time limit, and ends 3 seconds after the first validated read (with the normal result tone). Set up the condition, choose the row, and hold still. Carrier rows record 4 seconds with the carrier alone (no comparator capture or decoder), then 4 seconds with the Scan Pet firmware reader. The reader restarts after each validated read so the carrier keeps running. Carrier off records 4 seconds with nothing running. Each burst is 512 samples at the 2.048 V scale, with each sample's cycle offset. Rows append to `apps_data/pet_chip_reader/pin_capture.csv`; **New file** renames it to `pin_capture.bak`, replacing an older backup. The finish screen shows medians of the steady bursts (from 1 second after a source starts) and how many bursts touched the low rail. LEDs and sound stay off during capture. Run `scripts/analyze_pin_capture.py` on the copied CSV to compare rows. The capture does not change Scan Pet or the scan diagnostics files.
 
 `diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Exports use recoverable replacement and backups. Diagnostics distinguish firmware first-frame callbacks from native per-frame counts. Unavailable CRC-failure, synchronization or RSSI data stays unavailable, not a fabricated zero or quality score. Requested/calculated frequencies are not measurements. Unsupported hardware reports an error.
 

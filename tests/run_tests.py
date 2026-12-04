@@ -18,7 +18,8 @@ with tempfile.TemporaryDirectory(prefix="pet-signal-") as signal_dir:
         "-lm", "-o", str(signal),
     ], check=True)
     subprocess.run([str(signal)], check=True)
-print("relative signal: percentile swing, log scale, smoothing and line bands passed")
+print("relative signal: carrier peak, deadband, median, and line bands passed")
+runpy.run_path(str(root / "tests/test_pin_capture.py"))["run"]()
 with tempfile.TemporaryDirectory(prefix="pet-chip-tests-") as directory:
     executable = Path(directory) / "test_pet_core"
     subprocess.run([

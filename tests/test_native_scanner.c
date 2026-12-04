@@ -528,6 +528,27 @@ static void test_policy_and_results(void) {
     s = await_terminal(scanner); assert(s.state == PetScannerTimedOut && s.scan_duration_ms >= 950);
     assert(carrier_starts == 1); pet_scanner_free(scanner);
 }
+static void test_carrier_only(void) {
+    reset();
+    ProtocolDict dict; PetScanner* scanner = allocate(&dict);
+    assert(pet_scanner_carrier_start(scanner, 125000));
+    PetScannerStatus s; pet_scanner_get_status(scanner, &s);
+    assert(s.state == PetScannerReading && s.requested_hz == 125000 && !s.cleanup_complete);
+    assert(tim1 && !tim2 && !capture_cb && carrier_starts == 1 && frequencies[0] == 125000);
+    assert(!pet_scanner_carrier_start(scanner, 125000) && carrier_starts == 1);
+    PetScannerConfig cfg = config(PetScannerNativeFDXB, 0);
+    assert(!pet_scanner_start(scanner, &cfg) && tim1); /* The carrier keeps the claim. */
+    pet_scanner_stop(scanner); pet_scanner_get_status(scanner, &s);
+    assert(!tim1 && s.state == PetScannerStopped && s.cleanup_complete && !strcmp(lifecycle, "Aap"));
+    tim2 = true;
+    assert(!pet_scanner_carrier_start(scanner, 134200));
+    pet_scanner_get_status(scanner, &s);
+    assert(s.state == PetScannerError && strstr(s.error, "busy") && !tim1 && carrier_starts == 1);
+    tim2 = false; /* A refused start must release the claim. */
+    assert(pet_scanner_carrier_start(scanner, 134200) && frequencies[1] == 134200);
+    pet_scanner_stop(scanner); assert(!tim1);
+    pet_scanner_free(scanner);
+}
 static void test_carrier_hold(void) {
     const int cases[] = {ScenarioHoldFrames, ScenarioHoldSignal, ScenarioHoldLost, ScenarioHoldFrameLost};
     for(unsigned wrap = 0; wrap < 2; ++wrap) {
@@ -822,7 +843,7 @@ static void test_real_decoder(void) {
 int main(void) {
     test_config_and_faults(); test_policy_and_results(); test_noise_change_overflow();
     test_signal_feedback(); test_firmware_feedback(); test_auto_detect();
-    test_carrier_hold();
+    test_carrier_hold(); test_carrier_only();
     test_uninterrupted_firmware();
     for(int stage_id = StageEntry; stage_id <= StageReading; stage_id++) cancel_at(stage_id, PetScannerNativeFDXB, 0);
     for(int stage_id = StageFirmwareAlloc; stage_id <= StageFirmwareRead; stage_id++) cancel_at(stage_id, PetScannerFirmware, 0);

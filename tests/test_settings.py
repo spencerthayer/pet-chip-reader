@@ -40,7 +40,8 @@ typedef struct { const char* name; size_t data_size; unsigned validate_count, fe
 enum {ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount};
 enum {PetScannerFirmware, PetScannerNativeFDXB, PetScannerNativeStandard, PetScannerAutomatic, PetScannerAutoDetect};
 enum {PageSettings, PageAdvanced, ViewSettings, EventSettingBase=400, EventScannerSettingBase=500,
-      EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear, EventAdvanced, EventManualScan, EventResetLearning, EventStartup};
+      EventDiagnostics=600, EventDiagnosticExport, EventExport, EventClear, EventAdvanced, EventManualScan, EventResetLearning, EventStartup,
+      EventPinCapture};
 #define COUNT_OF(x) (sizeof(x)/sizeof((x)[0]))
 enum {NotificationMessageTypeSoundOn=1, NotificationMessageTypeSoundOff, NotificationMessageTypeVibro, NotificationMessageTypeDelay,
       NotificationMessageTypeLedRed, NotificationMessageTypeLedGreen, NotificationMessageTypeLedBlue};
@@ -189,8 +190,8 @@ int main(void) {
                 uint8_t previous=item->value; app.event=0; list.enter(list.context,i);
                 assert(item->value==(previous+1)%item->count && app.event==expected);
             }
-            const uint32_t advanced[]={EventManualScan,EventDiagnostics,EventDiagnosticExport,EventResetLearning};
-            for(unsigned i=0;i<4;++i) { app.event=0; list.enter(list.context,ScannerSettingCount+i); assert(app.event==advanced[i]); }
+            const uint32_t advanced[]={EventManualScan,EventDiagnostics,EventDiagnosticExport,EventResetLearning,EventPinCapture};
+            for(unsigned i=0;i<5;++i) { app.event=0; list.enter(list.context,ScannerSettingCount+i); assert(app.event==advanced[i]); }
         }
     }
     PetScanner worker={.status={.state=PetScannerReading,.requested_hz=134200}};

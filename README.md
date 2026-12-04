@@ -225,6 +225,7 @@ The original ten boolean preferences retain existing choices in the pet database
 | View scan diagnostics | Action | View the session report or saved validated read, falling back to the latest saved attempt. |
 | Export scan diagnostics | Action | Save the current scan report. No scan in this session leaves previous reports untouched. |
 | Reset learned preferences | Action | Ask before resetting learned scan order; keep profiles/history. |
+| Pin capture (raw ADC) | Action | Record labelled raw ADC bursts from the RFID receive pin (carrier off, no chip, hand, chip at set distances) to `pin_capture.csv` for `scripts/analyze_pin_capture.py`. |
 
 Auto Detect starts with learned settings, or the target's firmware reader when cold, then tries alternatives. Firmware 134.2k uses Unleashed Animals ASK134 at 134200 Hz; Firmware 125k uses Momentum ASKOnly at 125000 Hz. Native 125k and Native 134.2k request 125000 and 134200 Hz with an app-owned worker. Native alternating starts at 125000 Hz, then alternates with 134200 Hz. Native/adaptive modes remain experimental.
 

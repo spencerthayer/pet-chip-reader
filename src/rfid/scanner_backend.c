@@ -583,10 +583,57 @@ void pet_scanner_stop(PetScanner* scanner) {
         furi_thread_free(scanner->thread);
         scanner->thread = NULL;
     }
+    if(scanner->carrier_owned) {
+        /* Carrier-only sessions have no thread; the caller's thread owns teardown. */
+        native_stop(scanner);
+        lock(scanner);
+        scanner->status.state = PetScannerStopped;
+        scanner->status.cleanup_complete = true;
+        unlock(scanner);
+    }
     if(scanner->claim_owned) {
         atomic_store(&scanner_claimed, false);
         scanner->claim_owned = false;
     }
+}
+
+bool pet_scanner_carrier_start(PetScanner* scanner, uint32_t hz) {
+    if(!scanner || scanner->thread || scanner->carrier_owned) return false;
+    lock(scanner);
+    memset(&scanner->status, 0, sizeof(scanner->status));
+    scanner->status.mode = hz == 134200u ? PetScannerNativeFDXB : PetScannerNativeStandard;
+    scanner->status.active_mode = scanner->status.mode;
+    scanner->status.state = PetScannerStarting;
+    scanner->status.cleanup_complete = true;
+    unlock(scanner);
+    bool expected = false;
+    if(!atomic_compare_exchange_strong(&scanner_claimed, &expected, true)) {
+        fail(scanner, "Another Pet Chip Reader scanner is active.");
+        return false;
+    }
+    scanner->claim_owned = true;
+    set_carrier_status(scanner, hz);
+    bool busy;
+    {
+        FURI_CRITICAL_ENTER();
+        busy = furi_hal_bus_is_enabled(FuriHalBusTIM1) || furi_hal_bus_is_enabled(FuriHalBusTIM2);
+        if(!busy) {
+            furi_hal_rfid_tim_read_start((float)hz, 0.5f);
+            scanner->carrier_owned = true;
+        }
+        FURI_CRITICAL_EXIT();
+    }
+    if(busy) {
+        atomic_store(&scanner_claimed, false);
+        scanner->claim_owned = false;
+        fail(scanner, "RFID timers busy. Stop other RFID/iButton users.");
+        return false;
+    }
+    lock(scanner);
+    scanner->status.cleanup_complete = false;
+    scanner->status.state = PetScannerReading;
+    unlock(scanner);
+    return true;
 }
 
 void pet_scanner_free(PetScanner* scanner) {
