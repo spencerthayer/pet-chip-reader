@@ -10,10 +10,10 @@
   "ufbt_version": "0.2.6",
   "toolchain_version": "39",
   "source_date_epoch": 1767224159,
-  "application_version": "1.6",
+  "application_version": "1.7",
   "artifact": "pet_chip_reader.fap",
-  "artifact_sha256": "cd74064c9a8e5dc12e507a43a97d292312fd28768b25dd4aeb71764865e427bf",
-  "artifact_bytes": 72064,
+  "artifact_sha256": "496a423ce0559637e4c724656696b61f9fdad87e1edfb5eca4ff8c441e291575",
+  "artifact_bytes": 73684,
   "hardware_validation": "Controlled carrier/transponder comparison outstanding; see docs/hardware_validation.md",
   "scanner_modes": [
     "Auto Detect",
