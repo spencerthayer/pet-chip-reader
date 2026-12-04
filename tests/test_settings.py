@@ -157,12 +157,12 @@ int main(void) {
     pet_scanner_settings_init(&app.scanner_settings);
     for(unsigned mode=0;mode<=4;++mode) {
         app.scanner_settings.mode=mode;
-        start_scan(&app,true); assert(requested_mode==PetScannerFirmware && requested_manual);
-        start_scan(&app,false); assert(requested_mode==PetScannerFirmware && !requested_manual);
+        start_scan(&app,true); assert(requested_mode==mode && requested_manual);
+        start_scan(&app,false); assert(requested_mode==mode && !requested_manual);
     }
-    assert(starts==10); /* Saved 1.2 strategies cannot override the normal/restored reader. */
+    assert(starts==10);
     app.scanner_settings.scan_on_launch=true; show_initial(&app);
-    assert(starts==11 && requested_mode==PetScannerFirmware && requested_manual && !home_shown);
+    assert(starts==11 && requested_mode==PetScannerAutoDetect && requested_manual && !home_shown);
     app.scanner_settings.scan_on_launch=false; show_initial(&app);
     assert(starts==11 && home_shown==1);
     for(unsigned rebuild=0;rebuild<4;++rebuild) {
@@ -211,30 +211,30 @@ int main(void) {
     db->settings[PetLed]=1;
     worker.status=(PetScannerStatus){.state=PetScannerStarting,.requested_hz=134200};
     app.scanner_status=worker.status; update_scan_led(&app);
-    assert(notification_count==1 && notifications[0]==&scan_blue_solid);
+    assert(notification_count==1 && notifications[0]==&scan_purple_solid);
     app.scanner_status.state=PetScannerReading;
     app.scanner_status.acquisition_events=10000;
     for(unsigned i=0;i<10;++i) update_scan_led(&app);
-    assert(notification_count==1); /* Captured edges alone do not qualify a signal. */
+    assert(notification_count==1);
     app.scanner_status.signal_sensed=true; update_scan_led(&app);
-    assert(notification_count==2 && notifications[1]==&scan_white_solid);
+    assert(notification_count==1);
     app.scanner_status.frame_sensed=true; update_scan_led(&app);
-    assert(notification_count==5 && notifications[2]==&sequence_blink_stop &&
-           notifications[3]==&scan_lights_off && notifications[4]==&scan_orange);
+    assert(notification_count==4 && notifications[1]==&sequence_blink_stop &&
+           notifications[2]==&scan_lights_off && notifications[3]==&scan_orange);
     app.scanner_status.signal_sensed=false;
     for(unsigned i=0;i<10;++i) update_scan_led(&app);
-    assert(notification_count==5); /* No queue flooding inside the 300ms pulse interval. */
+    assert(notification_count==4);
     app.scanner_status.frame_sensed=false; update_scan_led(&app);
-    assert(notification_count==8 && notifications[5]==&sequence_blink_stop &&
-           notifications[6]==&scan_lights_off && notifications[7]==&scan_blue_solid);
+    assert(notification_count==7 && notifications[4]==&sequence_blink_stop &&
+           notifications[5]==&scan_lights_off && notifications[6]==&scan_purple_solid);
 
     app.scanner_status.requested_hz=125000; update_scan_led(&app);
-    assert(notification_count==11 && notifications[8]==&sequence_blink_stop &&
-           notifications[9]==&scan_lights_off && notifications[10]==&scan_blue_solid);
+    assert(notification_count==10 && notifications[7]==&sequence_blink_stop &&
+           notifications[8]==&scan_lights_off && notifications[9]==&scan_blue_solid);
     app.scanner_status.state=PetScannerSwitching; update_scan_led(&app);
-    assert(notification_count==13 && notifications[11]==&sequence_blink_stop &&
-           notifications[12]==&scan_lights_off);
-    update_scan_led(&app); assert(notification_count==13);
+    assert(notification_count==12 && notifications[10]==&sequence_blink_stop &&
+           notifications[11]==&scan_lights_off);
+    update_scan_led(&app); assert(notification_count==12);
 
     const unsigned terminal_states[]={PetScannerIdle,PetScannerDetected,PetScannerTimedOut,
         PetScannerStopped,PetScannerError};

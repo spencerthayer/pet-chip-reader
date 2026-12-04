@@ -21,25 +21,25 @@ Use **Up/Down** to select menu rows and **OK** to open them. Home has five entri
 
 | Home option | Opens |
 | --- | --- |
-| Scan Pet | Uninterrupted firmware Animals ASK134 at 134200 Hz on Unleashed; ASKOnly at 125000 Hz on Momentum. |
+| Scan Pet | Starts the selected Advanced scan strategy. The default Firmware strategy uses ASK134 on Unleashed and ASKOnly on Momentum. |
 | Saved Pets | Saved profile list, up to 48 pets. |
 | History | Saved scan observations, newest first, up to 128. |
 | Settings | Scan behavior, notifications, display preferences, exports and Advanced. |
 | Help / storage status | Scanning limits, storage capacity and current storage/unsaved-change status. |
 
-**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** stops the reader and returns home; **Right (Restart)** starts a fresh normal scan. Hold the back of the Flipper close and still for at least three seconds at each position, moving slowly between stops. The side lines and `rel` percentage rise when the receive pin shows chip-like FDX-B bit timing, which on a recorded search began about five seconds before the read. They are not RSSI or distance. The screen backlight stays on while a scan is running. Continuous scan Off limits the attempt to 30 seconds.
+**Back** at home exits the app. During scanning, **Left (Cancel)** or **Back** returns home; **Right (Restart)** starts a fresh scan. Hold the Flipper close and still for at least three seconds at each position. The screen displays A and B timing scores, and the side lines show their average. The A score is experimental and uncalibrated. Neither score measures distance or signal strength. The backlight stays on during scanning. Continuous scan Off limits an attempt to 30 seconds.
 
-Normal scans, including launch and automatic resume, keep the target's firmware reader running without frequency switching: Unleashed Animals ASK134 at 134200 Hz, or unchanged Momentum ASKOnly at 125000 Hz. Saved strategies and learned preferences never redirect them. Native and adaptive tests are opt-in under Advanced and may interrupt weak reads by restarting decoder state. The new Unleashed path requires hardware retesting.
+Launch, Scan Pet, restart and auto resume use the selected strategy. The default Firmware strategy does not switch frequencies. Auto Detect and native strategies are experimental; switching can interrupt weak reads. The Unleashed path requires hardware retesting.
 
 | Feedback | Meaning |
 | --- | --- |
-| Blue LED, steady | Searching. It stays on; it does not blink off. |
+| Blue LED, steady | Searching at 125 kHz. |
+| Purple LED, steady | Searching at 134.2 kHz. |
 | Screen backlight | Forced on for the whole scan, then the system timeout applies again. |
-| White LED | Coarse activity, possibly noise; no sound or proximity measurement. |
 | Orange pulses and quiet rapid beeps | Recent decoder-accepted frame: **hold still** for repeat validation. Not yet a confirmed identifier. |
 | Green LED, C5/E5/G5 melody, 250 ms vibration | An identifier passed repeated-frame validation. Independent app and system notification settings apply. |
 
-Raw activity does not beep or vibrate. Orange uses red 255 / green 48 / blue 0 for 100 ms pulses and an 880 Hz, 50%-volume, 25 ms chirp every 300 ms. Sound and LED settings work independently; system volume still applies. Feedback expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. `rel` is not distance, confidence, or percent complete. It is a score of how many receive-pin crossings are spaced like FDX-B half-bits or bits: 0% below a score of 1, 100% at 6, smoothed over 300 ms. Desk, hand and motion bursts stay at zero; a chip in or near read range raises it. Sound, when enabled, clicks (660 Hz, 10 ms) from 15% upward, faster and louder as that percentage rises; click volume is half the rel percentage, up to 50% at 100%. The click is off while an accepted frame is chirping. Cancellation, error, switching and exit stop scan feedback; an already queued pulse/chirp finishes within its short sequence. Actual LED hue and sound level still need hardware review.
+Orange pulses and quiet chirps indicate a recent decoder-accepted frame, not a confirmed identifier. Sound and LED settings work independently, and system volume still applies. The indication expires two seconds after the last exported accepted-frame event; the firmware backend exports only the first such event. Fast reads may skip visible orange. The A and B percentages score receive-pin timings and are not distance, confidence or progress. The experimental A score has not been tested with an FDX-A chip and may respond to noise. Sound clicks follow the B score. Cancellation, error, switching and exit stop scan feedback. Actual LED hue and sound level still need hardware review.
 
 The result shows the ID, allocation information and saved pet name when their display settings allow it. **OK (Details)** opens the four-item actions menu below, rather than jumping directly into raw fields. **Right (Scan)** scans again; **Back** returns home. Auto resume waits three seconds after a result; opening the actions menu cancels that pending restart.
 
@@ -127,7 +127,7 @@ Advanced contains three settings and five actions:
 
 | Advanced action | Effect |
 | --- | --- |
-| Run selected strategy | Start the selected experimental/manual test. The scan screen shows reader and requested carrier. This selection does not change normal Scan Pet. |
+| Run selected strategy | Start the selected strategy immediately. The same selection also applies to normal scans. |
 | View scan diagnostics | View current diagnostics, or load the saved validated read after reopening; use the latest attempt if no saved read exists. |
 | Export scan diagnostics | Save the current session's scan report. With no scan in this session, leave existing reports untouched. |
 | Reset learned preferences | Open a confirmation before resetting learned scan order. Profiles and history stay. |

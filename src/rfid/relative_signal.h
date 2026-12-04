@@ -41,6 +41,11 @@ float pet_signal_bit_score(
     uint32_t cpu_hz,
     uint32_t carrier_hz);
 
+/* Experimental FDX-A FSK half-period timing; not calibrated on a real chip. */
+float pet_signal_fdxa_score(
+    const uint16_t* samples, const uint32_t* offsets, size_t count,
+    uint32_t cpu_hz, uint32_t carrier_hz);
+
 /* 0 at or below PET_SIGNAL_FLOOR, 100 at or above PET_SIGNAL_FULL, linear between. */
 float pet_signal_percent(float score);
 

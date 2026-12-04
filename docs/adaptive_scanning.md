@@ -1,6 +1,6 @@
 # Auto Detect: evidence, policy and limits
 
-Version 1.5 adds a dedicated Unleashed firmware Animals path while retaining Momentum's continuous firmware125 reader for normal scanning. Launch, Scan Pet, restart and automatic resume use Unleashed ASK134 at134200 or Momentum ASKOnly at125000 without adaptive switching. The policy below remains an opt-in Advanced test. Frequency switching can discard incomplete/repeated-frame state. Earlier failure logs recorded one15second firmware session, then12.3seconds native134200, no accepted frames and no HAL errors. This establishes interruption of the proven path, not the physical cause of the failed read.
+Scan Pet, launch, restart and auto resume use the selected Advanced strategy. Firmware remains the default; Auto Detect switches frequencies and can discard incomplete frames. Earlier failure logs recorded a firmware session followed by native 134200 with no accepted frames; native RF reliability remains unverified.
 
 ## Reported discrepancy
 
@@ -40,17 +40,17 @@ A source-evident policy defect was corrected: repeated, differing valid frames c
 | Fully validated identifier |Accepted after unchanged repetition checks |Done callback |
 | RSSI / measured field amplitude |Unavailable from either reader callback |Unavailable from either reader callback |
 
-Coarse duty-ratio activity can occur on an empty desk. It is feedback, not a quality score, and never chooses a preferred configuration or extends dwell. White activity LEDs may still respond to noise and remain silent. A decoder-accepted frame triggers orange hold-still pulses and quiet rapid chirps, independently controlled by LED and Sound settings. This indication expires two seconds after the latest exported frame event; it is not a proximity estimate or confirmed identity. Green, the success melody and vibration still require a complete repeated-frame-validated identifier. The firmware worker exposes only its first accepted-frame event, so neither its hold-still feedback nor its dwell extension pretends to track later matching frames.
+Coarse duty-ratio activity can occur on an empty desk. It does not choose a preferred configuration or extend dwell. The scan LED is blue at 125 kHz and purple at 134.2 kHz. A decoder-accepted frame triggers orange pulses and quiet chirps, independently controlled by LED and Sound settings. This indication expires two seconds after the latest exported frame event; it is not a confirmed identity. Green, the success melody and vibration require a repeated-frame-validated identifier. The firmware worker exposes only its first accepted-frame event.
 
 ## Selection and dwell
 
-Advanced Auto Detect starts with the learned preferred configuration (the target's firmware reader when cold). Its minimum dwell defaults to5seconds, including450ms stabilization. Accepted frames extend the session until2seconds after the latest exported frame observation, capped at minimum+5seconds. Firmware exposes only the first-frame callback. A full repeated-frame result stops immediately. Scan Pet itself never uses this switching policy.
+Auto Detect starts with the learned preferred configuration (the target's firmware reader when cold). Its minimum dwell defaults to five seconds, including 450 ms stabilization. Accepted frames extend the session until two seconds after the latest exported frame observation, capped at minimum plus five seconds. Firmware exposes only the first-frame callback. A full repeated-frame result stops immediately.
 
 When unproductive, Auto Detect stops and joins the old backend, drops the field for50ms and clears decoder/repeat/pairing state. Momentum alternates firmware125 and native134200; Unleashed alternates firmware Animals134200 and native125, rather than retrying the same carrier with another backend. A learned native preference can supply the first session. No frame or repeated-data state is shared across configurations or overruns.
 
 Public interfaces do not expose an in-progress partial-frame boundary. The policy therefore cannot promise never to interrupt an unknown incomplete frame. Conservative dwell, accepted-frame grace, processing pending reception before checking dwell and unchanged validation are the available safeguards. Cancellation, total timeout and explicit peripheral errors take priority. Errors are visible, not hidden frequency fallbacks.
 
-Manual controls are under **Settings > Advanced / diagnostics > Scan strategy > Run selected strategy**. Available controls are Firmware134.2k on Unleashed or Firmware125k on Momentum, Native125k, Native134.2k, Native alternating starting125, and Auto Detect. Stable strategy indices are unchanged. The normal scanning screen hides radio details. Advanced test screens and exported diagnostics retain active/requested configuration, calculated timing, per-configuration sessions/durations/counters, terminal state and cleanup outcome.
+Controls are under **Settings > Advanced / diagnostics > Scan strategy**. Available strategies are Firmware, Native 125k, Native 134.2k, Native alternating and Auto Detect. Scan Pet uses the selected strategy. The scan screen displays requested frequency; diagnostics retain backend, calculated timing and per-configuration counters.
 
 ## Bounded learning
 

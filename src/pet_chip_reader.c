@@ -62,7 +62,7 @@ typedef struct {
     uint32_t seconds;
     uint32_t requested_hz;
     uint8_t lines; /* 0..10 from chip bit-timing on the receive pin, not distance. */
-    uint8_t percent;
+    uint8_t percent_a, percent_b;
 } ScanModel;
 /* Each carrier condition records this long per source; summaries skip the settle time. */
 #define PIN_SEGMENT_MS 4000u
@@ -140,6 +140,7 @@ typedef struct {
     uint16_t* signal_samples;
     uint32_t* signal_offsets;
     PetRelativeSignal relative;
+    PetRelativeSignal relative_a;
     uint32_t relative_at_ms;
     uint32_t signal_click_ms;
     PinCapture pin;
@@ -358,6 +359,7 @@ static void signal_meter_stop(PetApp* app) {
 
 static void signal_meter_start(PetApp* app) {
     pet_signal_reset(&app->relative);
+    pet_signal_reset(&app->relative_a);
     app->relative_at_ms = 0;
     app->signal_click_ms = 0;
     if(app->adc) return;
@@ -384,17 +386,11 @@ static const NotificationMessage solid_blue = {
 static const NotificationSequence scan_blue_solid = {
     &solid_blue, &message_red_0, &message_green_0, &message_do_not_reset, NULL,
 };
-static const NotificationMessage solid_white_red = {
-    .type = NotificationMessageTypeLedRed, .data.led.value = 255,
+static const NotificationMessage solid_purple_red = {
+    .type = NotificationMessageTypeLedRed, .data.led.value = 128,
 };
-static const NotificationMessage solid_white_green = {
-    .type = NotificationMessageTypeLedGreen, .data.led.value = 255,
-};
-static const NotificationMessage solid_white_blue = {
-    .type = NotificationMessageTypeLedBlue, .data.led.value = 255,
-};
-static const NotificationSequence scan_white_solid = {
-    &solid_white_red, &solid_white_green, &solid_white_blue, &message_do_not_reset, NULL,
+static const NotificationSequence scan_purple_solid = {
+    &solid_purple_red, &message_green_0, &solid_blue, &message_do_not_reset, NULL,
 };
 static const NotificationSequence scan_lights_off = {
     &message_red_0, &message_green_0, &message_blue_0, NULL,
@@ -451,10 +447,10 @@ static void update_scan_led(PetApp* app) {
         return;
     }
     if(app->scan_led && app->scan_led_hz != status->requested_hz) stop_scan_led(app);
-    /* Orange means recent decoder acceptance, not proximity or a complete ID. */
-    const NotificationSequence* sequence = &scan_blue_solid;
+    /* Orange signals an accepted frame; otherwise the color indicates carrier. */
+    const NotificationSequence* sequence =
+        status->requested_hz >= 130000 ? &scan_purple_solid : &scan_blue_solid;
     if(frame) sequence = &scan_orange;
-    else if(status->signal_sensed) sequence = &scan_white_solid;
     if(app->scan_led != sequence) {
         if(frame || app->scan_led == &scan_orange) stop_scan_led(app);
         app->scan_led = sequence;
@@ -556,7 +552,7 @@ static void scan_draw(Canvas* canvas, void* context) {
     }
     const char* freq = model->requested_hz >= 130000 ? "134.2 kHz" :
                        model->requested_hz ? "125 kHz" : "Carrier";
-    snprintf(elapsed, sizeof(elapsed), "%s  rel %u%%", freq, model->percent);
+    snprintf(elapsed, sizeof(elapsed), "%s A:%u%% B:%u%%", freq, model->percent_a, model->percent_b);
     canvas_draw_str_aligned(canvas, 64, 50, AlignCenter, AlignBottom, elapsed);
     elements_button_left(canvas, "Cancel");
     elements_button_right(canvas, "Restart");
@@ -568,8 +564,7 @@ static bool scan_input(InputEvent* input, void* context) {
     return false;
 }
 static void start_scan(PetApp* app, bool manual) {
-    /* Keep the proven reader uninterrupted. Frequency-switching tests are opt-in. */
-    start_scan_mode(app, manual, PetScannerFirmware);
+    start_scan_mode(app, manual, app->scanner_settings.mode);
 }
 static void show_initial(PetApp* app) {
     if(app->scanner_settings.scan_on_launch) start_scan(app, true);
@@ -610,7 +605,7 @@ static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
     signal_meter_start(app);
     backlight_hold(app, true);
     with_view_model(app->scan_view, ScanModel * model, {
-        model->seconds = 0; model->lines = 0; model->percent = 0;
+        model->seconds = 0; model->lines = 0; model->percent_a = 0; model->percent_b = 0;
         model->requested_hz = app->scanner_status.requested_hz;
     }, true);
     view_dispatcher_switch_to_view(app->dispatcher, ViewScan);
@@ -1456,7 +1451,7 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "%s\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. " PET_FIRMWARE_FDXA_HELP " Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% rise when the receive pin crosses the comparator level at FDX-B bit timing, which happens near a chip. FDX-A chips do not raise them. Motion and a hand cross it irregularly and stay low. Not RSSI or distance.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated FDX-B reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "%s\nScan Pet uses the selected scan strategy. Auto Detect switches carriers after the minimum dwell and may interrupt weak reads. Select Firmware for uninterrupted scanning. " PET_FIRMWARE_FDXA_HELP " Hold still at least 3 seconds at each location.\nA and B are timing scores; A is experimental. Lines show their average. Not RSSI or distance. Blue means 125 kHz, purple 134.2 kHz; orange signals an accepted frame.\nNative RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated FDX-B reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->fdxa_available ? "FDX-B and FDX-A. No HDX." : "FDX-B only: this firmware has no compatible FDX-A decoder. No HDX.",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
@@ -1469,10 +1464,14 @@ static void sample_relative(PetApp* app, uint32_t now) {
     if(!app->adc) return;
     if(app->scanner_status.state != PetScannerReading) return;
     read_pin_burst(app, app->signal_samples, app->signal_offsets);
+    uint32_t carrier = app->scanner_status.requested_hz;
     float score = pet_signal_bit_score(app->signal_samples, app->signal_offsets, PET_PIN_SAMPLES,
-        SystemCoreClock, PET_FIRMWARE_CARRIER_HZ);
+        SystemCoreClock, carrier);
+    float score_a = pet_signal_fdxa_score(app->signal_samples, app->signal_offsets, PET_PIN_SAMPLES,
+        SystemCoreClock, carrier);
     uint32_t dt = app->relative_at_ms ? now - app->relative_at_ms : 100;
     pet_signal_observe(&app->relative, score, dt);
+    pet_signal_observe(&app->relative_a, score_a, dt);
     app->relative_at_ms = now;
     float percent = app->relative.smoothed;
     bool frame = app->scanner_status.frame_sensed;
@@ -1556,13 +1555,15 @@ static void tick_callback(void* context) {
     }
     if(pet_scan_resume_due(&app->scan, now)) { start_scan(app, false); return; }
     if(app->page == PageScan) {
-        unsigned lines = pet_signal_lines(app->relative.smoothed);
+        unsigned lines = pet_signal_lines((app->relative.smoothed + app->relative_a.smoothed) / 2.f);
         unsigned percent = (unsigned)(app->relative.smoothed + 0.5f);
+        unsigned percent_a = (unsigned)(app->relative_a.smoothed + 0.5f);
         with_view_model(app->scan_view, ScanModel * model, {
             model->seconds = (uint32_t)(now - app->scan.started) / 1000;
             model->requested_hz = app->scanner_status.requested_hz;
             model->lines = lines > 10 ? 10 : lines;
-            model->percent = percent > 100 ? 100 : percent;
+            model->percent_b = percent > 100 ? 100 : percent;
+            model->percent_a = percent_a > 100 ? 100 : percent_a;
         }, true);
     }
 }

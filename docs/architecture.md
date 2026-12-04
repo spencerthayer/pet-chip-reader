@@ -21,7 +21,7 @@
                result / profile / history / SD / notifications
 ```
 
-No decoder is copied. Scan Pet uses the firmware ASKOnly125 worker continuously, without frequency switching or learned-order selection. Native/adaptive modes remain explicit Advanced tests. Both backends preserve decoder/repeated-frame validation and never run concurrently.
+No decoder is copied. Scan Pet uses the selected strategy, including the firmware worker or experimental native/adaptive modes. Both backends preserve decoder and repeated-frame validation and never run concurrently.
 
 UI/SD operations stay on the dispatcher thread; acquisition and decoding run off the UI thread. Cancel, restart and exit stop and join before freeing callback context or reading final dictionary data. See [carrier control](carrier_control.md), [SDK capability report](sdk_exports.md) and [native worker evidence](native-worker-evidence.md) for ownership, buffering, timer calculations and limitations.
 
@@ -33,7 +33,7 @@ Continuous scanning is the default. Turning it off enables a 30-second attempt, 
 
 Version1.4 starts a normal scan immediately after GUI/storage initialization when **Scan on launch** is On (the default). Back cancels to home rather than exiting. Turning the setting Off persists through the separate scanner configuration and opens home on subsequent launches. Hardware retesting of the cat with1.3/1.4 is deferred; startup/UI checks do not establish a restored physical read.
 
-Duplicate suppression compares the last chip identity (protocol plus ID), not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage come from `relative_signal.c`: each 100 ms tick samples 512 points of the receive pin with cycle-counter times, counts crossings of the comparator level whose spacing fits FDX-B half-bit or bit timing, and smooths the score over 300 ms. FDX-A chips do not raise it. It is not RSSI or distance. The pin capture diagnostic shares the same sampler.
+Duplicate suppression compares chip identity, not temperature or extra bytes. Manual Restart clears suppression. Each scan tick samples the receive pin and scores crossing intervals against FDX-A and FDX-B timing. The screen shows both smoothed percentages; side lines use their average. The FDX-A score is experimental and uncalibrated. Neither score is RSSI or distance. Pin capture shares the sampler.
 
 ## Storage format and limits
 
@@ -48,7 +48,7 @@ The app stores settings, profiles and history together in `/ext/apps_data/pet_ch
 | First/last seen | Device RTC timestamps; unknown values remain zero/explicitly unknown. |
 | Settings | Ten boolean options, saved with the database. |
 
-Scanner configuration stays separate in versioned `PSC2` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Modes0..4 remain readable; a missing file defaults to firmware mode0 and Scan on launch On. Legacy `PSC1` settings migrate with launch scanning On and retain strategy, dwell and Diagnostics. `PSC2` stores launch scanning in its final payload byte, covered by the checksum. Corrupt settings stay preserved/RAM-only. The saved strategy selects only the Advanced test; launch/Scan Pet always use uninterrupted firmware125. PLR1 learning is unchanged.
+Scanner configuration stays separate in versioned `PSC2` `scanner.cfg`, with recoverable `.tmp` and `.bak` replacement. A missing file defaults to the firmware strategy and Scan on launch On. Legacy `PSC1` settings migrate with launch scanning On and retain strategy, dwell and Diagnostics. Corrupt settings remain preserved and changes stay in RAM. Scan Pet, launch, restart and auto resume use the saved strategy. PLR1 learning is unchanged.
 
 ## Scanner settings and diagnostics
 

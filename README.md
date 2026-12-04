@@ -4,34 +4,34 @@
   <img src="assets/readme/hero.svg" width="100%" alt="Pet Chip Reader for Flipper Zero. Read a pet's microchip and keep the ID offline.">
 </p>
 
-Pet Chip Reader is a standalone Flipper Zero app for reading FDX-B and FDX-A animal microchips. Open the app, hold the Flipper close to the chip, and let it scan. Save the ID with a pet's name and notes, or export it later.
+Pet Chip Reader reads FDX-B and FDX-A animal microchips with a Flipper Zero. Hold the Flipper close to the chip, then save the ID with a pet's name and notes or export it later.
 
-It uses the Flipper's built-in LF RFID antenna and the firmware's FDX-B and FDX-A decoders. Everything stays on the device. The app doesn't write to implanted chips, change registry ownership, or connect to the internet.
+The app uses the built-in LF RFID antenna and firmware decoders. It stores data on the device. It does not write to implanted chips, change registry ownership or connect to the internet.
 
 [Install](#install) · [Scan a pet](#scan-a-pet) · [Look up an ID](#look-up-an-id) · [Build](#build-from-source) · [Testing](docs/hardware_validation.md)
 
 ## Read on a real pet chip
 
-The app has successfully read a real FDX-B pet microchip several times through the 125 kHz firmware path. A reviewer also reports dog-chip success in that mode and consistently fast reads with Unleashed's built-in Animals reader, but failure with the app's native modes. The dedicated Unleashed build now uses the firmware Animals path at 134.2 kHz to address that mode mismatch. Hardware retesting is still required; no native reliability improvement is claimed.
+The app has read a real FDX-B pet chip several times using the 125 kHz firmware reader. A reviewer also reports reading a dog chip in that mode and fast reads with Unleashed's built-in Animals reader, but not with this app's native modes. The Unleashed build uses the firmware Animals reader at 134.2 kHz. That path still needs hardware retesting, and native reliability remains unverified.
 
 <p align="center">
   <a href="assets/readme/screens/home.png"><img src="assets/readme/screens/home.png" width="384" alt="Pet Chip home menu with Scan Pet, Saved Pets, History, Settings and Help."></a>
 </p>
 
-*Actual Momentum device capture from a documentation-only build. The [complete screen reference](docs/ui.md) uses synthetic pet Milo and chip ID `985000000000123`, not a new physical chip read.*
+*This Momentum screen capture comes from a documentation-only build. The [screen reference](docs/ui.md) uses a synthetic pet named Milo and chip ID `985000000000123`.*
 
-The Flipper's antenna is tuned near 125 kHz, not optimized for veterinary scanning. Hold it very close and still for at least three seconds at each position. Range can be extremely short, and a failed read does not mean a pet has no chip. Use a veterinary scanner when reliable identification is needed.
+The Flipper antenna is tuned near 125 kHz rather than for veterinary scanning. Hold it close and still for at least three seconds at each position. Range can be extremely short. A failed read does not mean the pet has no chip; use a veterinary scanner when reliable identification matters.
 
 ## Install
 
 You'll need a Flipper Zero f7, a microSD card and compatible Momentum or Unleashed firmware.
 
-1. Choose the matching build: Momentum uses [`dist/pet_chip_reader.fap`](dist/pet_chip_reader.fap); Unleashed uses `dist/unleashed/pet_chip_reader.fap`, generated with `python3 scripts/build.py --firmware unleashed`. Each output directory contains its own `build-manifest.json`, `SHA256SUMS` and source/app bundle. Published assets, when available, are on [GitHub Releases](https://github.com/spencerthayer/pet-chip-reader/releases).
+1. Choose the build for the firmware on the Flipper. Momentum uses [`dist/pet_chip_reader.fap`](dist/pet_chip_reader.fap). Unleashed uses `dist/unleashed/pet_chip_reader.fap`, which can be generated with `python3 scripts/build.py --firmware unleashed`. Each output directory includes a manifest, checksums and a source/app bundle. Download published builds from [GitHub Releases](https://github.com/spencerthayer/pet-chip-reader/releases).
 2. Run `shasum -a 256 pet_chip_reader.fap` and compare the result with the FAP entry in `SHA256SUMS`. On Linux, use `sha256sum pet_chip_reader.fap`.
 3. In qFlipper's file manager, copy the app to `/ext/apps/Tools/pet_chip_reader.fap`. With a card reader, copy it to `apps/Tools/pet_chip_reader.fap` on the card. Create `Tools` if needed.
 4. Open **Apps > Tools > Pet Chip**.
 
-Installing the app does not change or flash firmware. Separate builds target Momentum **mntm-012**, API **87.1**, and Unleashed **unlshd-095**, API **88.26**, both f7. Device checks used Momentum development **d3f89dfe**, API 87.1; the new Unleashed path still needs hardware retesting. API 87 and 88 binaries are not interchangeable. Don't bypass loader compatibility warnings. See [firmware compatibility](docs/firmware_compatibility.md).
+Installing the app does not flash firmware. The builds target Momentum mntm-012, API 87.1, and Unleashed unlshd-095, API 88.26, on f7 hardware. Device checks used Momentum development d3f89dfe, API 87.1. The Unleashed reader still needs hardware retesting. API 87 and 88 binaries are not interchangeable, so do not bypass loader compatibility warnings. See [firmware compatibility](docs/firmware_compatibility.md).
 
 <details>
 <summary>Add Pet Chip to Momentum's main menu</summary>
@@ -43,32 +43,36 @@ Open **Momentum > Interface > Mainmenu > Add Item > External App**, select **Too
 ## Scan a pet
 
 1. Set the Flipper's local date and time before saving scans.
-2. Open **Pet Chip**. **Scan on launch** defaults to On, so scanning begins immediately. Press **Back** to reach the home menu; select **Scan Pet** to start again. The firmware reader stays running until detection or cancellation, without switching frequencies: Unleashed uses Animals ASK134 at 134200 Hz; Momentum retains ASKOnly at 125000 Hz.
-3. Keep the back of the Flipper close to the chip location. Hold still for at least three seconds, then move slowly to the next position.
-4. When a validated ID appears, press **OK** for Details/Actions or **Right** to scan again. **Back** returns.
+2. Open **Pet Chip**. Scan on launch is on by default. Press **Back** to reach the home menu.
+3. Hold the back of the Flipper close to the chip. Keep it still for at least three seconds, then move slowly to another position.
+4. Once an ID appears, press **OK** for Details/Actions or **Right** to scan again.
 
-Scanning continues until a chip is identified or you cancel. During a scan, **Left** or **Back** cancels to home and **Right** restarts. Turn **Settings > Scan on launch** Off to open at home instead; the choice is saved across launches. Turning Continuous scan off limits an attempt to 30 seconds. Auto resume is separate; it waits three seconds after a result. Open Details/Actions to stop that automatic restart.
+Scan Pet, launch, Restart and Auto resume use the strategy selected under **Settings > Advanced / diagnostics**. The default Firmware strategy stays at 125 kHz on Momentum or 134.2 kHz on Unleashed. Auto Detect switches carriers and may interrupt weak reads.
+
+During a scan, **Left** or **Back** returns home and **Right** restarts. Turn off Scan on launch to open at home. Continuous scan keeps reading until a result or cancellation; when off, it limits an attempt to 30 seconds. Auto resume, when enabled, waits three seconds after a result. Opening Details/Actions cancels that restart.
 
 | Feedback | What it means |
 | --- | --- |
-| Blue LED | The reader is searching. |
-| White LED | Raw pulse activity, possibly noise. No sound or proximity estimate. |
+| Blue LED | Searching at 125 kHz. |
+| Purple LED | Searching at 134.2 kHz. |
 | Orange pulses and quiet rapid beeps | A frame passed the decoder checks. **Hold still** while repeat validation finishes; the ID is not yet confirmed. |
 | Green LED, tones and vibration | A complete identifier passed repeated-frame validation. |
 
-Sound, vibration and LEDs can each be switched off in Settings. Orange pulses and 25 ms quiet beeps repeat every 300 ms while a decoder-accepted frame is recent, for at most two seconds without another exported frame. A quick read may go straight to green. Neither white nor orange measures distance or signal strength; orange is not proof of a chip until the ID turns green.
+Sound, vibration and LEDs can be switched off independently in Settings. Orange pulses and quiet 25 ms beeps repeat every 300 ms while an accepted frame is recent, for up to two seconds after the last exported frame event. A quick read may go straight to green. Orange is not a confirmed ID or a measure of distance.
 
-The app reads **FDX-B** and **FDX-A**, not HDX, AVID encrypted or Trovan chips. FDX-B details include the full ID with leading zeros, country or manufacturer allocation, national number, animal/extra-data flags and raw decoded bytes. Temperature appears only when the chip and firmware support it. It is not a clinical measurement.
+The app reads FDX-B and FDX-A. It does not support HDX, AVID encrypted or Trovan chips. FDX-B details include the full ID with leading zeros, allocation code, national number, flags and raw decoded bytes. Temperature appears only when the chip and firmware support it; it is not a clinical measurement.
 
-FDX-A is the older 125 kHz FECAVA format, found mainly on older US pets. Its ID is ten hexadecimal characters, shown as the Flipper firmware renders it, with the parity bits removed. It has no country code, flags or temperature. The Momentum build's normal reader covers FDX-A. The Unleashed build's normal reader runs at 134.2 kHz, where FDX-A reads are untested; use **Advanced > Native 125k** or **Auto Detect** for FDX-A there. The `rel` meter follows FDX-B timing only and stays low for FDX-A. FDX-A support has been tested with synthetic decoder timings, not yet with a physical FDX-A chip. See [supported protocols](docs/supported_protocols.md).
+FDX-A is a 125 kHz FECAVA format. The app shows its ten-character hexadecimal ID without parity bits. It has no country code, flags or temperature. FDX-A reads have been tested with synthetic timings, not with a physical chip. On Unleashed, try a 125 kHz strategy if the 134.2 kHz reader misses an FDX-A chip. See [supported protocols](docs/supported_protocols.md).
+
+The scan screen shows separate A and B timing scores from 0 to 100 percent. The A score is experimental and has not been calibrated with a real FDX-A chip. The lines beside the tag show the average of the two scores. Neither score is signal strength, distance or proof of a chip.
 
 ## Keep a local pet record
 
-Auto save scans is on by default. A result can be saved manually through **Actions > Save / open pet profile** when autosave is off.
+Auto save scans is on by default. When it is off, use **Actions > Save / open pet profile** to save a result.
 
-**Saved Pets** shows pet names and large IDs: two lines of digits for FDX-B, one line for FDX-A. Profiles hold notes and first/last scan dates. **History** lists saved observations, newest first. **Settings > Export history** writes CSV or JSON to the SD card. Profile deletion and clearing history require confirmation; clearing history keeps the profiles.
+**Saved Pets** lists names and IDs. Profiles hold notes and first and last scan dates. **History** lists saved observations, newest first. Use **Settings > Export history** to write CSV or JSON to the SD card. Deleting a profile or clearing history requires confirmation; clearing history keeps the profiles.
 
-All data lives under `/ext/apps_data/pet_chip_reader/`. It is plaintext and can include private pet names, notes and chip IDs. Back up this directory before changing firmware, replacing the card or deleting app data.
+The data under `/ext/apps_data/pet_chip_reader/` is plaintext and may contain private names, notes and chip IDs. Back up that directory before changing firmware, replacing the card or deleting app data.
 
 <details>
 <summary>Storage limits, clock accuracy and recovery</summary>
@@ -88,21 +92,16 @@ See [storage and recovery](docs/architecture.md) before removing corrupt files. 
 
 Open [AAHA Universal Pet Microchip Lookup](https://www.aaha.org/for-veterinary-professionals/microchip-search/) on a phone or computer.
 
-Enter the complete ID from **Details**, **Lookup** or a saved record. For FDX-B, enter all 15 digits, keep leading zeros and omit spaces and display separators; use the decimal ID, not raw hexadecimal bytes. For FDX-A, enter the 10-character ID as shown. Follow the registry information AAHA returns. A veterinarian or local recovery service can help when it finds no match.
+Enter the complete ID from **Details**, **Lookup** or a saved record. For FDX-B, enter all 15 decimal digits, including leading zeros, without spaces or separators. For FDX-A, enter the ten-character ID shown on the Flipper. Follow the registry information AAHA returns. A veterinarian or local recovery service can help if the lookup finds no match.
 
-The app's Lookup screen shows this same URL for manual entry. It does not make a network request. A chip ID contains no owner contact details, and a lookup result does not establish ownership.
+The app shows the URL for manual entry and makes no network request. A chip ID contains no owner contact details, and a lookup result does not establish ownership.
 
 ## Continuous reading and advanced tests
 
-Version 1.7 reads FDX-A (FECAVA) as well as FDX-B, using the firmware decoder already on the device. An FDX-A ID is 10 hexadecimal characters and is never shown as a 15-digit FDX-B number. Saved profiles move to PET2, which records the protocol; existing PET1 files still load as FDX-B. On Momentum, Scan Pet reads FDX-A at 125 kHz. On Unleashed, Scan Pet stays at 134.2 kHz and may miss FDX-A; use **Advanced > Native 125k** or **Auto Detect**. AVID encrypted, Trovan and HDX chips are still not supported. The 1.7 Momentum build was installed and launched on the connected Momentum Flipper (`mntm-dev` `d3f89dfe`); a physical FDX-A chip has not been read.
+The scan screen scores receive-pin crossings against FDX-A and FDX-B timing. FDX-B scores were checked against recorded cat, desk and hand bursts. The FDX-A score uses expected FSK timing but has not been checked against a real FDX-A chip, so it may respond to noise. Sound clicks follow the B score. **Advanced > Pin capture (raw ADC)** records receive-pin bursts for `scripts/analyze_pin_capture.py`.
 
-Version 1.6 changes the scan screen's `rel` percentage and side lines to a chip bit-timing score: they rise when the RFID receive pin crosses the comparator level at FDX-B half-bit or bit spacing, which a hand, motion or an empty desk do not produce. In one recorded cat search it climbed over the five seconds before the read. The orange-frame chirp is now 50% volume, and the `rel` click volume follows half the percentage. **Advanced > Pin capture (raw ADC)** records labelled raw pin bursts, including an open-ended animal search, for `scripts/analyze_pin_capture.py`. Not RSSI or distance.
+Select a strategy under **Settings > Advanced / diagnostics**. Auto Detect starts with the learned configuration, or the firmware reader when there is no preference, then alternates after an unproductive dwell. Native and adaptive strategies are experimental and can interrupt weak reads. A previous switching workflow was reported unable to repeat an earlier cat-chip read.
 
-Version 1.5 adds dual-firmware support. Normal launch, **Scan Pet**, restart and automatic resume use uninterrupted firmware reading: Animals ASK134 at 134200 Hz on Unleashed, unchanged ASKOnly at 125000 Hz on Momentum. The stored strategy and learned preferences do not redirect normal scans. Version 1.2 forced frequency switching into this workflow and was reported unable to repeat the cat's earlier successful reads. That cat retest remains deferred. Profiles, history and notification settings are retained.
-
-Native and adaptive modes remain opt-in under **Settings > Advanced / diagnostics > Run selected strategy**. Advanced Auto Detect starts with a learned configuration (the target's firmware reader when cold), then alternates if unproductive. Its default minimum dwell is five seconds with bounded extra time for accepted frames. This experimental policy can interrupt a weak read, so it is not the normal scan path.
-
-Choosing a strategy in Advanced affects only **Run selected strategy**.
 
 | Advanced strategy | Reader / requested carrier |
 | --- | --- |
@@ -122,14 +121,14 @@ Native RF operation remains experimental. The pinned HAL calculates about **1344
 | --- | --- |
 | Real FDX-B pet chip | Read successfully several times at 125 kHz |
 | Real FDX-A pet chip | Not tested |
-| Device UI and lifecycle | Settings, automatic switching, cancellation, restart and exit checked on Momentum d3f89dfe |
-| Decoder logic | Synthetic timings through the pinned firmware FDX-B and FDX-A decoders, including CRC/control-bit and FDX-A parity rejection |
+| Device UI and lifecycle | Momentum d3f89dfe: settings, cancellation and frequency switching checked; the A and B labels were seen on the connected device |
+| Decoder logic | Synthetic timings through the pinned FDX-B and FDX-A decoders, including CRC/control-bit and FDX-A parity rejection |
 | Local data | Host tests for parsing, profiles, history, PET1/PET2 storage, exports, learning and storage failures |
-| Build | Momentum mntm-012 SDK, API 87.1, strict import checking |
+| Build | Momentum mntm-012 and Unleashed unlshd-095 SDK builds with strict import checking |
 
-Physical carrier frequency, field amplitude, comparative detection rate and repeatable range have not been measured. Native/firmware parity has not been established, and the reviewer reports native failure. No range or speed improvement is claimed for the new Unleashed app path. See the [hardware test record](docs/hardware_validation.md).
+Physical carrier frequency, field amplitude, comparative detection rate and repeatable range have not been measured. Native/firmware parity has not been established, and a reviewer reports native failure. The Unleashed app path has no claimed range or speed improvement. See the [hardware test record](docs/hardware_validation.md).
 
-The screen captures in this README and the [20-screen guide](docs/ui.md) use a separate Momentum documentation build and synthetic sample data. Their Firmware 125k labels reflect Momentum, not the Unleashed build. They are not RF validation or evidence that the cat-reading regression is fixed. Production v1.4 launch scanning, the On/Off setting across relaunches, Back-to-home cancellation and preserved profiles were checked on the connected Momentum Flipper; the cat retest remains deferred.
+The captures below and the [screen guide](docs/ui.md) come from a separate Momentum documentation build using synthetic data. They do not establish RF performance or prove the cat-reading regression is fixed. Launch scanning, its setting across relaunches, Back-to-home cancellation and preserved profiles were checked on Momentum with production v1.4. The cat retest remains deferred.
 
 ## Screens and menu reference
 
@@ -187,8 +186,8 @@ These are actual Momentum device captures from a separate **documentation-only b
 
 | Menu | Options and behavior |
 | --- | --- |
-| Home | **Scan Pet** starts normal firmware scanning: Unleashed Animals 134.2 kHz or Momentum 125 kHz. **Saved Pets** opens profiles. **History** opens saved observations. **Settings** opens preferences and maintenance actions. **Help / storage status** explains limits and reports storage status and unsaved RAM changes. Back at home exits. |
-| Scanning | **Left / Cancel** or **Back** returns home, including from the initial launch scan. **Right / Restart** starts a fresh normal scan. |
+| Home | **Scan Pet** starts the selected strategy. **Saved Pets** opens profiles, **History** opens observations, and **Settings** opens preferences. **Help / storage status** describes limits and unsaved changes. Back exits. |
+| Scanning | **Left / Cancel** or **Back** returns home. **Right / Restart** starts a fresh scan with the selected strategy. |
 | Result | **OK / Details** opens the actions menu. **Right / Scan** scans again. **Back** returns home. Opening actions stops the three-second Auto resume countdown. |
 | Result actions | **Details / raw data** opens decoded fields; **AAHA lookup URL** shows offline instructions; **Save / open pet profile** saves or opens the record; **Scan again** restarts normal scanning. Back returns to the result. |
 | Saved Pets | Select a name or ID to view a profile. Its large ID respects Show full ID. **Left / Back** returns to the list; **Right / Actions** opens profile actions. |
@@ -201,7 +200,7 @@ See the [scan controls](docs/ui.md#home-scanning-and-results) and [profile/detai
 
 ### Settings
 
-Use Left/Right to change values; OK cycles a setting or opens an action.
+Use Left or Right to change a value. Press OK to cycle a setting or open an action.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -210,7 +209,7 @@ Use Left/Right to change values; OK cycles a setting or opens an action.
 | Suppress duplicates | On | Suppress the last ID during automatic rescans; manual restart allows it again. |
 | Vibration | On | Detection vibration. |
 | Sound | On | Detection tones. |
-| LED | On | Searching, activity and detection LED feedback. |
+| LED | On | Frequency, accepted-frame and detection feedback. |
 | Auto save scans | On | Save detected profiles and observations. |
 | Show full ID | On | Display the complete ID on result, profile and Details screens. |
 | Show decoded fields | On | Display allocation, flags, extra bytes and applicable temperature. |
@@ -226,10 +225,10 @@ The original ten boolean preferences retain existing choices in the pet database
 
 | Option | Default / choices | Effect |
 | --- | --- | --- |
-| Scan strategy | Firmware 134.2k on Unleashed; Firmware 125k on Momentum | Choose **Auto Detect**, the target's **Firmware** reader, **Native 125k**, **Native 134.2k**, or **Native alternating**. Only Run selected strategy uses this choice, never normal scans. |
-| Minimum dwell | 5 seconds; choices 5 / 10 / 15 seconds | Minimum adaptive/alternating trial time, with bounded extra time for accepted frames. |
-| Diagnostics | Off | Automatically save terminal snapshots after cleanup when enabled before scanning. |
-| Run selected strategy | Action | Start the selected optional test; show reader and requested carrier. |
+| Scan strategy | Firmware 134.2k on Unleashed; Firmware 125k on Momentum | Choose Auto Detect, the firmware reader, Native 125k, Native 134.2k or Native alternating. The choice applies to Scan Pet, launch, restart and auto resume. |
+| Minimum dwell | 5 seconds; choices 5 / 10 / 15 seconds | Minimum adaptive or alternating trial time, with bounded extra time for accepted frames. |
+| Diagnostics | Off | Save terminal snapshots after cleanup when enabled before scanning. |
+| Run selected strategy | Action | Start the selected strategy immediately. |
 | View scan diagnostics | Action | View the session report or saved validated read, falling back to the latest saved attempt. |
 | Export scan diagnostics | Action | Save the current scan report. No scan in this session leaves previous reports untouched. |
 | Reset learned preferences | Action | Ask before resetting learned scan order; keep profiles/history. |
@@ -249,7 +248,7 @@ Auto Detect starts with learned settings, or the target's firmware reader when c
 | Reset learned preferences | **Left / Cancel** or Back cancels; **Right / Reset** resets the separate learned scan order without deleting profiles/history. A failed save reports a RAM-only reset; old preferences may return on restart. |
 | Help / storage status | Explains FDX-B and FDX-A support (no HDX), close/still scanning, native/adaptive limitations, timing, 48-profile/128-observation/16-learning capacities, offline lookup and current storage status. |
 
-Save errors are reported. Failed deletion saves retain existing records. Display switches are not access controls; other screens and SD files can still expose private data. See [editing, exports and confirmations](docs/ui.md#editing-exports-and-confirmations).
+The app reports save errors. If saving a deletion fails, it keeps the existing records. Display switches do not protect private data on other screens or SD files. See [editing, exports and confirmations](docs/ui.md#editing-exports-and-confirmations).
 
 </details>
 
@@ -263,9 +262,9 @@ python3 scripts/build.py
 python3 scripts/build.py --firmware unleashed
 ```
 
-The [lockfile](scripts/firmware.lock.json) pins Momentum mntm-012 at `e1784e7418d8b074e971983ceb6fef0f37e52ae4` and Unleashed unlshd-095 at `9c6327764c18fc8376b5941aa8bde79fe681fe8f`, with separate SDK checksums. With no option, `python3 scripts/build.py` builds Momentum into `dist/`; `--firmware unleashed` builds into `dist/unleashed/`. Each builds only this app, checks imports and writes a matching FAP, manifest, checksums and source bundle. Neither command flashes firmware.
+The [firmware lockfile](scripts/firmware.lock.json) pins Momentum mntm-012 at `e1784e7418d8b074e971983ceb6fef0f37e52ae4`. The [Unleashed lockfile](scripts/unleashed.lock.json) pins unlshd-095 at `9c6327764c18fc8376b5941aa8bde79fe681fe8f`. Each has its own SDK checksum. The default command builds Momentum into `dist/`; the Unleashed command builds into `dist/unleashed/`. Both check imports and write a FAP, manifest, checksums and source bundle without flashing firmware.
 
-The tests use synthetic inputs, not RF hardware. For the unmodified pinned decoder tests, see [host verification](docs/architecture.md#host-verification). Reproducible trial collection is described in the [hardware benchmark procedure](docs/hardware_validation.md#reproducible-benchmark-collection).
+The host tests use synthetic inputs, not RF hardware. See [host verification](docs/architecture.md#host-verification) for tests against the pinned decoders and the [hardware benchmark procedure](docs/hardware_validation.md#reproducible-benchmark-collection) for physical trials.
 
 ## Troubleshooting and technical notes
 

@@ -39,6 +39,14 @@ static void test_scores(void) {
     /* The carrier on an empty desk sits near 2415 and never crosses. */
     assert(square(HALF, 2470, 2370) == 0.f);
     assert(pet_signal_bit_score(samples, offsets, COUNT, CPU, 0) == 0.f);
+    /* Synthetic FDX-A half-periods at RF/8 and RF/10; no physical calibration. */
+    square(2048u, 2415, 0);
+    assert(pet_signal_fdxa_score(samples, offsets, COUNT, CPU, CARRIER) > 6.f);
+    square(2560u, 2415, 0);
+    assert(pet_signal_fdxa_score(samples, offsets, COUNT, CPU, CARRIER) > 6.f);
+    square(HALF, 2415, 0);
+    assert(pet_signal_fdxa_score(samples, offsets, COUNT, CPU, CARRIER) == 0.f);
+    assert(pet_signal_fdxa_score(samples, offsets, COUNT, CPU, 0) == 0.f);
     /* At 134.2 kHz the half-bit is shorter; 125 kHz spacing is about 7% long and still fits. */
     float unleashed = square(HALF, 2415, 0);
     assert(pet_signal_bit_score(samples, offsets, COUNT, CPU, 134200u) == unleashed);
