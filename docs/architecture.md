@@ -33,7 +33,7 @@ Continuous scanning is the default. Turning it off enables a 30-second attempt, 
 
 Version1.4 starts a normal scan immediately after GUI/storage initialization when **Scan on launch** is On (the default). Back cancels to home rather than exiting. Turning the setting Off persists through the separate scanner configuration and opens home on subsequent launches. Hardware retesting of the cat with1.3/1.4 is deferred; startup/UI checks do not establish a restored physical read.
 
-Duplicate suppression compares the last chip identity, not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage are modulation swing on this Flipper during the current scan, not RSSI or distance. Zero is the quietest carrier swing seen since that scan started.
+Duplicate suppression compares the last chip identity, not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage are modulation swing on this Flipper during the current scan, not RSSI or distance. Zero is the carrier swing measured at the start of that scan and then held. 100% is the pin's full stated range, about 1.24 V, not the loudest moment of the scan and not a tag against the antenna.
 
 ## Storage format and limits
 

@@ -46,14 +46,18 @@ void pet_signal_observe(PetRelativeSignal* signal, uint16_t pp, uint32_t dt_ms) 
     signal->last_pp = pp;
     if(!pp) return;
     if(!signal->seen) {
-        signal->floor_pp = pp;
-        signal->ceil_pp = pp;
+        signal->cal[signal->cal_count++] = pp;
+        if(signal->cal_count < PET_SIGNAL_CAL_BURSTS) return;
+        uint16_t ordered[PET_SIGNAL_CAL_BURSTS];
+        memcpy(ordered, signal->cal, sizeof(ordered));
+        sort_samples(ordered, PET_SIGNAL_CAL_BURSTS);
+        size_t mid = PET_SIGNAL_CAL_BURSTS / 2;
+        signal->floor_pp = (uint16_t)(((uint32_t)ordered[mid - 1] + ordered[mid]) / 2);
+        signal->ceil_pp = PET_SIGNAL_FULL_SCALE;
         signal->smoothed = 0.f;
         signal->seen = true;
         return;
     }
-    if(pp < signal->floor_pp) signal->floor_pp = pp;
-    if(pp > signal->ceil_pp) signal->ceil_pp = pp;
     float percent = pet_signal_percent(pp, signal->floor_pp, signal->ceil_pp);
     if(!dt_ms) dt_ms = 1;
     float alpha = 1.f - expf(-(float)dt_ms / 150.f);

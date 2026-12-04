@@ -44,20 +44,22 @@ int main(void) {
 
     PetRelativeSignal signal;
     pet_signal_reset(&signal);
-    pet_signal_observe(&signal, 40, 100);
-    assert(signal.seen && signal.floor_pp == 40 && signal.ceil_pp == 40);
+    const uint16_t desk[] = {100, 110, 90, 105, 95, 100, 120, 80};
+    for(size_t i = 0; i < 7; ++i) {
+        pet_signal_observe(&signal, desk[i], 100);
+        assert(!signal.seen && signal.smoothed == 0.f);
+    }
+    pet_signal_observe(&signal, desk[7], 100);
+    assert(signal.seen && signal.floor_pp == 100 && signal.ceil_pp == PET_SIGNAL_FULL_SCALE);
     assert(signal.smoothed == 0.f);
-    pet_signal_observe(&signal, 40, 100);
-    assert(signal.smoothed == 0.f);
-    pet_signal_observe(&signal, 400, 1000);
-    assert(signal.ceil_pp == 400);
-    assert(signal.smoothed > 99.f);
-    pet_signal_observe(&signal, 10, 1000);
-    assert(signal.floor_pp == 10);
-    float after_floor = signal.smoothed;
-    pet_signal_observe(&signal, 10, 150);
-    assert(signal.smoothed < after_floor);
-    assert(signal.smoothed < 1.f);
+    /* A desk wobble must not become 90% just because it is this scan's loudest noise. */
+    pet_signal_observe(&signal, 150, 1000);
+    assert(signal.floor_pp == 100 && signal.ceil_pp == PET_SIGNAL_FULL_SCALE);
+    assert(signal.smoothed > 8.f && signal.smoothed < 20.f);
+    pet_signal_observe(&signal, 20, 1000);
+    assert(signal.floor_pp == 100 && signal.smoothed < 1.f);
+    pet_signal_observe(&signal, 5000, 1000);
+    assert(signal.ceil_pp == PET_SIGNAL_FULL_SCALE && signal.smoothed > 99.f);
 
     pet_signal_reset(&signal);
     pet_signal_observe(NULL, 10, 100);
