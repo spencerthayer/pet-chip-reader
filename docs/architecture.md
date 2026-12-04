@@ -33,7 +33,7 @@ Continuous scanning is the default. Turning it off enables a 30-second attempt, 
 
 Version1.4 starts a normal scan immediately after GUI/storage initialization when **Scan on launch** is On (the default). Back cancels to home rather than exiting. Turning the setting Off persists through the separate scanner configuration and opens home on subsequent launches. Hardware retesting of the cat with1.3/1.4 is deferred; startup/UI checks do not establish a restored physical read.
 
-Duplicate suppression compares the last chip identity, not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage are the drop in the carrier peak on this Flipper, not RSSI or distance. The low rail is ignored. Zero is the peak measured at the start of that scan. 100% means that peak has fallen halfway to zero, not that a tag is against the antenna.
+Duplicate suppression compares the last chip identity, not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage come from `relative_signal.c`: each 100 ms tick samples 512 points of the receive pin with cycle-counter times, counts crossings of the comparator level whose spacing fits FDX-B half-bit or bit timing, and smooths the score over 300 ms. It is not RSSI or distance. The pin capture diagnostic shares the same sampler.
 
 ## Storage format and limits
 

@@ -7,73 +7,49 @@ void pet_signal_reset(PetRelativeSignal* signal) {
     memset(signal, 0, sizeof(*signal));
 }
 
-static void sort_samples(uint16_t* samples, size_t count) {
-    for(size_t gap = count / 2; gap; gap /= 2) {
-        for(size_t i = gap; i < count; ++i) {
-            uint16_t value = samples[i];
-            size_t j = i;
-            while(j >= gap && samples[j - gap] > value) {
-                samples[j] = samples[j - gap];
-                j -= gap;
+float pet_signal_bit_score(
+    const uint16_t* samples,
+    const uint32_t* offsets,
+    size_t count,
+    uint32_t cpu_hz,
+    uint32_t carrier_hz) {
+    if(!carrier_hz) return 0.f;
+    const float half = 16.f * (float)cpu_hz / (float)carrier_hz;
+    int state = -1;
+    bool crossed = false;
+    uint32_t last = 0;
+    unsigned gaps = 0, good = 0;
+    for(size_t i = 0; i < count; ++i) {
+        int level;
+        if(samples[i] > PET_SIGNAL_THRESHOLD + PET_SIGNAL_HYSTERESIS) level = 1;
+        else if(samples[i] < PET_SIGNAL_THRESHOLD - PET_SIGNAL_HYSTERESIS) level = 0;
+        else continue;
+        if(state >= 0 && level != state) {
+            if(crossed) {
+                float units = (float)(offsets[i] - last) / half;
+                float nearest = roundf(units);
+                gaps++;
+                good += (nearest == 1.f || nearest == 2.f) && fabsf(units - nearest) < PET_SIGNAL_TOLERANCE;
             }
-            samples[j] = value;
+            crossed = true;
+            last = offsets[i];
         }
+        state = level;
     }
+    return gaps ? (float)good * (float)good / (float)gaps : 0.f;
 }
 
-uint16_t pet_signal_carrier_peak(uint16_t* samples, size_t count) {
-    if(!samples || count < 50) return 0;
-    sort_samples(samples, count);
-    return samples[(count - 1) * 98 / 100];
+float pet_signal_percent(float score) {
+    if(!(score > PET_SIGNAL_FLOOR)) return 0.f;
+    if(score >= PET_SIGNAL_FULL) return 100.f;
+    return (score - PET_SIGNAL_FLOOR) / (PET_SIGNAL_FULL - PET_SIGNAL_FLOOR) * 100.f;
 }
 
-float pet_signal_percent(uint16_t peak, uint16_t baseline) {
-    if(!baseline || peak >= baseline) return 0.f;
-    uint32_t drop = (uint32_t)baseline - peak;
-    uint32_t dead = (uint32_t)baseline * PET_SIGNAL_DEADBAND_PERCENT / 100u;
-    uint32_t full = (uint32_t)baseline / 2u;
-    if(drop <= dead || full <= dead) return 0.f;
-    float ratio = (float)(drop - dead) / (float)(full - dead);
-    if(ratio > 1.f) ratio = 1.f;
-    return ratio * 100.f;
-}
-
-static uint16_t median_of(const uint16_t* values, size_t count) {
-    uint16_t ordered[PET_SIGNAL_MEDIAN];
-    memcpy(ordered, values, count * sizeof(uint16_t));
-    sort_samples(ordered, count);
-    return ordered[count / 2];
-}
-
-static uint16_t median_push(PetRelativeSignal* signal, uint16_t peak) {
-    signal->recent[signal->recent_at] = peak;
-    signal->recent_at = (uint8_t)((signal->recent_at + 1u) % PET_SIGNAL_MEDIAN);
-    if(signal->recent_count < PET_SIGNAL_MEDIAN) signal->recent_count++;
-    return median_of(signal->recent, signal->recent_count);
-}
-
-void pet_signal_observe(PetRelativeSignal* signal, uint16_t peak, uint32_t dt_ms) {
-    if(!signal) return;
-    signal->last_peak = peak;
-    if(!signal->seen) {
-        if(!peak) return;
-        signal->cal[signal->cal_count++] = peak;
-        if(signal->cal_count < PET_SIGNAL_CAL_BURSTS) return;
-        signal->baseline = median_of(signal->cal, PET_SIGNAL_CAL_BURSTS);
-        for(uint8_t i = 0; i < PET_SIGNAL_MEDIAN; ++i) signal->recent[i] = signal->baseline;
-        signal->recent_count = PET_SIGNAL_MEDIAN;
-        signal->recent_at = 0;
-        signal->smoothed = 0.f;
-        signal->seen = true;
-        return;
-    }
-    uint16_t stable = median_push(signal, peak);
-    float percent = pet_signal_percent(stable, signal->baseline);
+void pet_signal_observe(PetRelativeSignal* signal, float score, uint32_t dt_ms) {
+    signal->last_score = score;
     if(!dt_ms) dt_ms = 1;
-    float alpha = 1.f - expf(-(float)dt_ms / 150.f);
-    signal->smoothed += alpha * (percent - signal->smoothed);
-    if(signal->smoothed < 0.f) signal->smoothed = 0.f;
-    if(signal->smoothed > 100.f) signal->smoothed = 100.f;
+    float alpha = 1.f - expf(-(float)dt_ms / PET_SIGNAL_SMOOTH_MS);
+    signal->smoothed += alpha * (pet_signal_percent(score) - signal->smoothed);
 }
 
 unsigned pet_signal_lines(float percent) {

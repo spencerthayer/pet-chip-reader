@@ -27,7 +27,7 @@ def run():
         "stop_scan_led", "update_scan_led", "stop_worker", "notify_result", "start_scan", "show_initial",
         "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
-    tone = "\n".join(re.findall(r"static const Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
+    tone = "\n".join(re.findall(r"static (?:const )?Notification(?:Message|Sequence) \w+ = \{.*?\};", source, re.S))
     harness = r'''
 #include "pet_core.h"
 #include "rfid/firmware_target.h"
@@ -272,8 +272,8 @@ int main(void) {
     test_now+=3000; update_scan_led(&app); assert(notification_count==2);
     db->settings[PetSound]=false; app.scanner_status.frame_sensed=true; update_scan_led(&app);
     assert(notification_count==2); /* Sound Off works independently of LEDs. */
-    assert(frame_chirp.data.sound.volume<=0.1f && frame_tone[2]==&message_sound_off);
-    assert(signal_click_on.data.sound.volume<=0.1f && signal_click[1]==&message_delay_10 &&
+    assert(frame_chirp.data.sound.volume==0.5f && frame_tone[2]==&message_sound_off);
+    assert(signal_click_on.data.sound.volume==0.0f && signal_click[1]==&message_delay_10 &&
            signal_click[2]==&message_sound_off);
     assert(orange_red.data.led.value==255 && orange_green.data.led.value<100);
     db->settings[PetSound]=true;

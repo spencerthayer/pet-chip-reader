@@ -17,8 +17,15 @@ with tempfile.TemporaryDirectory(prefix="pet-signal-") as signal_dir:
         str(root / "src/rfid/relative_signal.c"), str(root / "tests/test_relative_signal.c"),
         "-lm", "-o", str(signal),
     ], check=True)
-    subprocess.run([str(signal)], check=True)
-print("relative signal: carrier peak, deadband, median, and line bands passed")
+    fixture = root / "tests/fixtures/pin_bursts.csv"
+    scores = subprocess.run([str(signal), str(fixture)], check=True, capture_output=True, text=True).stdout.split()
+    analyze = runpy.run_path(str(root / "scripts/analyze_pin_capture.py"))
+    rows = list(analyze["load"](fixture))
+    assert len(scores) == 2 * len(rows)
+    for row, role, score in zip(rows, scores[0::2], scores[1::2]):
+        expected = analyze["bit_score"](row["samples"], row["offsets"], row["cpu_hz"], row["carrier_hz"])
+        assert role == row["condition"] and abs(float(score) - expected) < 1e-4, (role, score, expected)
+print("relative signal: bit-timing score on recorded cat/desk bursts, C matches analyzer, smoothing and line bands passed")
 runpy.run_path(str(root / "tests/test_pin_capture.py"))["run"]()
 with tempfile.TemporaryDirectory(prefix="pet-chip-tests-") as directory:
     executable = Path(directory) / "test_pet_core"

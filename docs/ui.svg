@@ -16,5 +16,5 @@
 <rect width="128" height="64" rx="2" fill="#e6e7c6"/>
 <g stroke="none" font-family="monospace"><text x="64" y="10" font-size="8" text-anchor="middle" font-weight="bold">Detected chip</text><rect x="2" y="15" width="124" height="11" rx="2" fill="#111"/><text x="6" y="23" font-size="6" fill="#e6e7c6">Details / raw data</text><text x="6" y="35" font-size="6">AAHA lookup URL</text><text x="6" y="47" font-size="6">Save / open pet profile</text><text x="6" y="59" font-size="6">Scan again</text></g>
 </g>
-<text x="20" y="191" font-family="monospace" font-size="12" fill="#444">Illustrations, not hardware screenshots. rel is modulation swing, not RSSI or distance.</text>
+<text x="20" y="191" font-family="monospace" font-size="12" fill="#444">Illustrations, not hardware screenshots. rel is chip bit-timing, not RSSI or distance.</text>
 </svg>

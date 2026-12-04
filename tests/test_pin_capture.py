@@ -49,7 +49,7 @@ def run():
         assert "carrier: visible" in text and "reader: visible" in text
         search = visible[("reader", "search_frame")], visible[("reader", "search_noframe")]
         assert search[0]["bursts"] + search[1]["bursts"] == 30 and search[0]["frames"] == search[0]["bursts"]
-        assert search[0]["env_spread"] > 5 * search[1]["env_spread"] and "search: env" in text
+        assert search[0]["env_spread"] > 5 * search[1]["env_spread"] and "search: bit score" in text
     print("pin capture analysis: writer round trip, carrier-ripple removal, low-rail bursts and verdicts passed")
 
 

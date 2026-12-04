@@ -61,7 +61,7 @@ enum { ScannerMode, ScannerDwell, ScannerDiagnostics, ScannerSettingCount };
 typedef struct {
     uint32_t seconds;
     uint32_t requested_hz;
-    uint8_t lines; /* 0..10 from relative modulation, not distance. */
+    uint8_t lines; /* 0..10 from chip bit-timing on the receive pin, not distance. */
     uint8_t percent;
 } ScanModel;
 /* Each carrier condition records this long per source; summaries skip the settle time. */
@@ -137,6 +137,7 @@ typedef struct {
     bool backlight_held;
     FuriHalAdcHandle* adc;
     uint16_t* signal_samples;
+    uint32_t* signal_offsets;
     PetRelativeSignal relative;
     uint32_t relative_at_ms;
     uint32_t signal_click_ms;
@@ -366,6 +367,16 @@ static void signal_meter_start(PetApp* app) {
         FuriHalAdcOversampleNone, FuriHalAdcSamplingtime24_5);
 }
 
+/* One burst of the receive pin with each sample's cycle offset. The meter and pin
+ * capture share this, so captured data matches what rel % sees. */
+static void read_pin_burst(PetApp* app, uint16_t* samples, uint32_t* offsets) {
+    uint32_t start = furi_hal_cortex_timer_get(0).start;
+    for(unsigned i = 0; i < PET_PIN_SAMPLES; ++i) {
+        offsets[i] = furi_hal_cortex_timer_get(0).start - start;
+        samples[i] = furi_hal_adc_read(app->adc, FuriHalAdcChannel14);
+    }
+}
+
 static const NotificationMessage solid_blue = {
     .type = NotificationMessageTypeLedBlue, .data.led.value = 255,
 };
@@ -396,9 +407,10 @@ static void stop_scan_led(PetApp* app) {
     app->scan_led = NULL;
     app->scan_led_hz = 0;
 }
-static const NotificationMessage signal_click_on = {
+/* Volume is set per click to half the rel percentage (0..0.5) just before it is queued. */
+static NotificationMessage signal_click_on = {
     .type = NotificationMessageTypeSoundOn,
-    .data.sound = {.frequency = 660.0f, .volume = 0.05f},
+    .data.sound = {.frequency = 660.0f, .volume = 0.0f},
 };
 static const NotificationSequence signal_click = {
     &signal_click_on, &message_delay_10, &message_sound_off, NULL,
@@ -415,7 +427,7 @@ static const NotificationSequence scan_orange = {
 };
 static const NotificationMessage frame_chirp = {
     .type = NotificationMessageTypeSoundOn,
-    .data.sound = {.frequency = 880.0f, .volume = 0.08f},
+    .data.sound = {.frequency = 880.0f, .volume = 0.5f},
 };
 static const NotificationSequence frame_tone = {
     &frame_chirp, &message_delay_25, &message_sound_off, NULL,
@@ -531,7 +543,7 @@ static void scan_draw(Canvas* canvas, void* context) {
     char elapsed[40];
     snprintf(elapsed, sizeof(elapsed), "Searching... %lus", (unsigned long)model->seconds);
     canvas_draw_str_aligned(canvas, 64, 20, AlignCenter, AlignBottom, elapsed);
-    /* Side lines are carrier-peak drop, not RSSI or distance. */
+    /* Side lines are chip bit-timing on the receive pin, not RSSI or distance. */
     canvas_draw_rframe(canvas, 47, 24, 34, 16, 7);
     canvas_draw_line(canvas, 55, 25, 55, 39);
     canvas_draw_line(canvas, 73, 25, 73, 39);
@@ -854,13 +866,13 @@ static void render_diagnostics(PetApp* app) {
         "Scan duration: %" PRIu32 " ms\nValidated detections: %" PRIu32 "\n"
         "Frequency switches: %" PRIu32 "\nInit/acquisition error: %s\n"
         "Cancellation requested: %s\nCleanup complete: %s\n"
-        "Carrier peak drop: %u%%\nPeak / opening peak counts: %u / %u\n"
-        "Not RSSI or distance. Trough samples are ignored. 100%% is the peak falling halfway to zero.\n",
+        "Chip bit-timing: %u%%\nLast burst score: %.1f (0%% at %.1f, 100%% at %.1f)\n"
+        "Not RSSI or distance. Score counts receive-pin crossings at FDX-B half-bit or bit spacing.\n",
         modes[s->mode], modes[s->active_mode], states[s->state], s->scan_duration_ms,
         s->validated_detections, s->frequency_switches, s->error[0] ? s->error : "none reported",
         app->scan_cancelled ? "yes" : "no", s->cleanup_complete ? "yes" : "no",
-        (unsigned)(app->relative.smoothed + 0.5f), app->relative.last_peak,
-        app->relative.baseline);
+        (unsigned)(app->relative.smoothed + 0.5f), (double)app->relative.last_score,
+        (double)PET_SIGNAL_FLOOR, (double)PET_SIGNAL_FULL);
     if(s->validated_detections)
         furi_string_cat_printf(app->content, "Time to first detection: %" PRIu32 " ms\n", s->time_to_first_ms);
     if(!app->scan_diagnostics) {
@@ -1151,11 +1163,7 @@ static void pin_capture_tick(PetApp* app, uint32_t now) {
         }
     }
     if(ready) {
-        uint32_t start = furi_hal_cortex_timer_get(0).start;
-        for(unsigned i = 0; i < PET_PIN_SAMPLES; ++i) {
-            pin->offsets[i] = furi_hal_cortex_timer_get(0).start - start;
-            pin->samples[i] = furi_hal_adc_read(app->adc, FuriHalAdcChannel14);
-        }
+        read_pin_burst(app, pin->samples, pin->offsets);
         PetPinBurst burst = {
             .run_epoch = pin->run_epoch, .run_seq = pin->run_seq,
             .condition = pin_conditions[pin->condition].slug, .source = source,
@@ -1433,7 +1441,7 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% show how far the carrier peak has fallen below the opening reading. They are not RSSI or distance. The carrier trough is ignored. 100%% means the peak fell halfway to zero, not that a tag is touching the antenna.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% rise when the receive pin crosses the comparator level at FDX-B bit timing, which happens near a chip. Motion and a hand cross it irregularly and stay low. Not RSSI or distance.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;
@@ -1441,17 +1449,14 @@ static bool custom_callback(void* context, uint32_t event) {
     return true;
 }
 
-#define PET_SIGNAL_SAMPLES 512
-
 static void sample_relative(PetApp* app, uint32_t now) {
-    if(!app->adc || !app->signal_samples) return;
+    if(!app->adc) return;
     if(app->scanner_status.state != PetScannerReading) return;
-    uint16_t* samples = app->signal_samples;
-    for(unsigned i = 0; i < PET_SIGNAL_SAMPLES; ++i)
-        samples[i] = furi_hal_adc_read(app->adc, FuriHalAdcChannel14);
-    uint16_t peak = pet_signal_carrier_peak(samples, PET_SIGNAL_SAMPLES);
+    read_pin_burst(app, app->signal_samples, app->signal_offsets);
+    float score = pet_signal_bit_score(app->signal_samples, app->signal_offsets, PET_PIN_SAMPLES,
+        SystemCoreClock, PET_FIRMWARE_CARRIER_HZ);
     uint32_t dt = app->relative_at_ms ? now - app->relative_at_ms : 100;
-    pet_signal_observe(&app->relative, peak, dt);
+    pet_signal_observe(&app->relative, score, dt);
     app->relative_at_ms = now;
     float percent = app->relative.smoothed;
     bool frame = app->scanner_status.frame_sensed;
@@ -1459,6 +1464,7 @@ static void sample_relative(PetApp* app, uint32_t now) {
         uint32_t gap = 500u - (uint32_t)(percent * 4.f);
         if(gap < 80u) gap = 80u;
         if(!app->signal_click_ms || (uint32_t)(now - app->signal_click_ms) >= gap) {
+            signal_click_on.data.sound.volume = percent / 200.f;
             notification_message(app->notifications, &signal_click);
             app->signal_click_ms = now;
         }
@@ -1570,7 +1576,8 @@ int32_t pet_chip_reader_app(void* argument) {
     app->menu = submenu_alloc(); app->widget = widget_alloc();
     app->settings = variable_item_list_alloc(); app->input = text_input_alloc(); app->text = text_box_alloc();
     app->content = furi_string_alloc();
-    app->signal_samples = malloc(PET_SIGNAL_SAMPLES * sizeof(uint16_t));
+    app->signal_samples = malloc(PET_PIN_SAMPLES * sizeof(uint16_t));
+    app->signal_offsets = malloc(PET_PIN_SAMPLES * sizeof(uint32_t));
     /* Borrow the firmware descriptor. Dictionary-local protocol 0 is FDX-B only. */
     const ProtocolBase* protocols[] = { find_fdxb_protocol(lfrfid_protocols, LFRFIDProtocolMax) };
     app->dict = protocols[0] ? protocol_dict_alloc(protocols, 1) : NULL;
@@ -1608,6 +1615,7 @@ int32_t pet_chip_reader_app(void* argument) {
     backlight_hold(app, false);
     furi_string_free(app->content);
     free(app->signal_samples);
+    free(app->signal_offsets);
     /* Drain bounded result sequences and scan-blink cleanup before closing the record. */
     notification_message_block(app->notifications, &sequence_empty);
     furi_record_close(RECORD_NOTIFICATION); furi_record_close(RECORD_STORAGE); furi_record_close(RECORD_GUI);
