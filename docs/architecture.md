@@ -2,7 +2,7 @@
 
 ## Firmware boundary
 
-`src/pet_chip_reader.c` is a native C external application using public GUI, storage and notification services. `src/rfid/` contains the scanner backend boundary, application-owned carrier/acquisition worker and retained firmware worker. The app locates the exported firmware descriptor named `FDX-B`, verifies its data size/ASK/repeat metadata, and borrows it into a one-protocol `ProtocolDict`; dictionary-local index zero is FDX-B for both backends. Numeric firmware protocol enum positions are not assumed stable across Momentum builds.
+`src/pet_chip_reader.c` is a native C external application using public GUI, storage and notification services. `src/rfid/` contains the scanner backend boundary, application-owned carrier/acquisition worker and retained firmware worker. The app locates the exported firmware descriptors named `FDX-B` and `FDX-A`, verifies their data size/ASK/repeat metadata, and borrows them into one `ProtocolDict`: dictionary-local index zero is FDX-B and index one is FDX-A for both backends. FDX-B is required; without a compatible FDX-A descriptor the dictionary holds FDX-B only and Help says so. Numeric firmware protocol enum positions are not assumed stable across Momentum builds.
 
 ```text
                        PetScanner (one active backend)
@@ -11,7 +11,7 @@
          carrier 125 kHz               explicit carrier + capture
                          \                       /
                          firmware ProtocolDict
-                     FDX-B CRC/control-bit decoder
+         FDX-B CRC/control-bit and FDX-A FSK/parity decoders
                     backend repeated-data validation
                                   |
                      result -> stop and join worker
@@ -33,11 +33,11 @@ Continuous scanning is the default. Turning it off enables a 30-second attempt, 
 
 Version1.4 starts a normal scan immediately after GUI/storage initialization when **Scan on launch** is On (the default). Back cancels to home rather than exiting. Turning the setting Off persists through the separate scanner configuration and opens home on subsequent launches. Hardware retesting of the cat with1.3/1.4 is deferred; startup/UI checks do not establish a restored physical read.
 
-Duplicate suppression compares the last chip identity, not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage come from `relative_signal.c`: each 100 ms tick samples 512 points of the receive pin with cycle-counter times, counts crossings of the comparator level whose spacing fits FDX-B half-bit or bit timing, and smooths the score over 300 ms. It is not RSSI or distance. The pin capture diagnostic shares the same sampler.
+Duplicate suppression compares the last chip identity (protocol plus ID), not its temperature or extra bytes. Automatic rescans suppress repeated alerts/records for that same identity. Manual Restart clears that suppression so a deliberate rescan can record again. The scan icon's side lines and the `rel` percentage come from `relative_signal.c`: each 100 ms tick samples 512 points of the receive pin with cycle-counter times, counts crossings of the comparator level whose spacing fits FDX-B half-bit or bit timing, and smooths the score over 300 ms. FDX-A chips do not raise it. It is not RSSI or distance. The pin capture diagnostic shares the same sampler.
 
 ## Storage format and limits
 
-The app stores settings, profiles and history together in `/ext/apps_data/pet_chip_reader/pets.bin`. The binary codec has a format/version header, bounded counts, explicit field encoding and CRC32. It is not an encrypted database. A profile is identified by its chip identity; the most recent eleven decoded bytes are retained.
+The app stores settings, profiles and history together in `/ext/apps_data/pet_chip_reader/pets.bin`. The binary codec has a format/version header, bounded counts, explicit field encoding and CRC32. It is not an encrypted database. Version `PET2` stores a protocol byte (0 FDX-B, 1 FDX-A) before each eleven-byte payload; FDX-A uses the first five bytes and the rest must be zero. Legacy `PET1` files load as FDX-B and are rewritten as `PET2` on the next save, so earlier app versions then report the database as unreadable and preserve it. A profile is identified by protocol and chip identity; the most recent decoded bytes are retained.
 
 | Item | Limit / semantics |
 | --- | --- |
@@ -48,7 +48,7 @@ The app stores settings, profiles and history together in `/ext/apps_data/pet_ch
 | First/last seen | Device RTC timestamps; unknown values remain zero/explicitly unknown. |
 | Settings | Ten boolean options, saved with the database. |
 
-Scanner configuration stays separate in versioned `PSC2` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Modes0..4 remain readable; a missing file defaults to firmware mode0 and Scan on launch On. Legacy `PSC1` settings migrate with launch scanning On and retain strategy, dwell and Diagnostics. `PSC2` stores launch scanning in its final payload byte, covered by the checksum. Corrupt settings stay preserved/RAM-only. The saved strategy selects only the Advanced test; launch/Scan Pet always use uninterrupted firmware125. PET1 profiles/history and PLR1 learning are unchanged.
+Scanner configuration stays separate in versioned `PSC2` `scanner.cfg`, with recoverable `.tmp`/`.bak` replacement. Modes0..4 remain readable; a missing file defaults to firmware mode0 and Scan on launch On. Legacy `PSC1` settings migrate with launch scanning On and retain strategy, dwell and Diagnostics. `PSC2` stores launch scanning in its final payload byte, covered by the checksum. Corrupt settings stay preserved/RAM-only. The saved strategy selects only the Advanced test; launch/Scan Pet always use uninterrupted firmware125. PLR1 learning is unchanged.
 
 ## Scanner settings and diagnostics
 
@@ -58,7 +58,7 @@ Diagnostics are opt-in and default off. Enabling them exposes detailed timer/cou
 
 Opt-in diagnostics persist once per attempt after the worker is joined and reports terminal cleanup. Successful detections also get a separate `diagnostics-last-read.txt` / `diagnostics-last-read.bak`; cancelled attempts update only `diagnostics.txt`. Snapshot rendering uses a separate string so an existing text view never loses its backing memory. A failed write remains retryable by manual export; it does not mark the snapshot saved. Empty sessions cannot overwrite saved diagnostics. Saved diagnostic viewing accepts only nonempty files up to 8192 bytes and prefers the latest validated-read snapshot after restart.
 
-Learning uses a separate checksummed `PLR1` file, `learning.bin`, maximum912 bytes. Sixteen oldest-first success records retain decoded raw11, backend0/1/2, requested carrier, whole-attempt time to detection, RTC timestamp (0 unknown), firmware version/commit. Majority count chooses starting order, with firmware125 winning ties; alternating sessions still explore the other carrier. Per-chip success records cannot identify a chip before reading it. One synced recoverable write per accepted result; no pulse/frame writes. Corrupt learning is preserved and locks writes until explicit confirmed reset; missing SD uses RAM, missing primary can recover `.bak`. This never changes/deletes profiles or migrates PET1. See [adaptive policy](adaptive_scanning.md).
+Learning uses a separate checksummed `PLR1` file, `learning.bin`, maximum912 bytes. Sixteen oldest-first success records retain decoded FDX-B raw11, backend0/1/2, requested carrier, whole-attempt time to detection, RTC timestamp (0 unknown), firmware version/commit. FDX-A reads are not learned. Majority count chooses starting order, with firmware125 winning ties; alternating sessions still explore the other carrier. Per-chip success records cannot identify a chip before reading it. One synced recoverable write per accepted result; no pulse/frame writes. Corrupt learning is preserved and locks writes until explicit confirmed reset; missing SD uses RAM, missing primary can recover `.bak`. This never changes/deletes profiles. See [adaptive policy](adaptive_scanning.md).
 
 Auto-save defaults on. With auto-save off, a detection is not recorded until Save / open pet profile. First/last seen describe saved observations, not the chip's creation date. Incorrect device time produces incorrect dates; set the Flipper clock before scanning.
 
@@ -70,7 +70,7 @@ Profile deletion removes that profile and its scan history only after UI confirm
 
 ## Exports and privacy
 
-Settings > Export history offers CSV and JSON. Files are written to `export.csv` or `export.json` in the app data directory through `export.tmp` and a shared `export.bak`; each format replaces its earlier export using the same recoverable replacement policy as the database. They include local profile information and saved scan observations. IDs and raw bytes are strings. Dates are RTC epoch seconds; zero means unknown. CSV quoting and JSON escaping retain commas, quotes and newlines in names/notes.
+Settings > Export history offers CSV and JSON. Files are written to `export.csv` or `export.json` in the app data directory through `export.tmp` and a shared `export.bak`; each format replaces its earlier export using the same recoverable replacement policy as the database. They include local profile information and saved scan observations. Each row carries a `protocol` (`FDX-B` or `FDX-A`). IDs and raw bytes are strings; raw is 22 hex characters for FDX-B and 10 for FDX-A. Dates are RTC epoch seconds; zero means unknown. CSV quoting and JSON escaping retain commas, quotes and newlines in names/notes.
 
 Exports, backups and the SD database can reveal names, notes and persistent animal identifiers. There is no cloud sync, network client or owner lookup. Lookup displays only the static AAHA landing page for manual use on another device. Sharing an export is a separate action outside this app.
 
@@ -83,7 +83,7 @@ python3 scripts/build.py
 
 The tests compile and exercise the actual portable core with sanitizers, and parse the generated CSV/JSON independently. Their scope includes identifier boundaries, profile identity/dates/capacity, truncation/corruption rejection, exports, duplicate suppression, timeout, cancellation and automatic resume. Firmware compilation checks the app's imports against the selected SDK. Neither establishes device UI behavior, SD fault behavior or RF performance. See the [hardware checklist](hardware_validation.md).
 
-Native tests compile the production scanner backend with mocked Furi/HAL interfaces and sanitizers. They exercise timer calculations, mode selection, switching, initialization/cancellation/cleanup, buffering and repeat validation without emitting RF. To additionally feed synthetic timings through the unmodified pinned Momentum FDX-B decoder and bit library, provide the firmware research checkout and installed pinned SDK:
+Native tests compile the production scanner backend with mocked Furi/HAL interfaces and sanitizers. They exercise timer calculations, mode selection, switching, initialization/cancellation/cleanup, buffering and repeat validation without emitting RF. To additionally feed synthetic timings through the unmodified pinned Momentum FDX-B and FDX-A decoders, FSK demodulator and bit library, provide the firmware research checkout and installed pinned SDK:
 
 ```sh
 PET_FIRMWARE_REPO=/path/to/Momentum-Firmware python3 tests/run_tests.py

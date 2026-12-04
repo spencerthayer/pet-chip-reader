@@ -3,13 +3,27 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Largest decoded payload (FDX-B). FDX-A uses the first PET_FDXA_SIZE bytes; the rest stay zero. */
 #define PET_RAW_SIZE 11
+#define PET_FDXA_SIZE 5
 #define PET_PROFILE_MAX 48
 #define PET_HISTORY_MAX 128
 #define PET_NAME_SIZE 33
 #define PET_NOTES_SIZE 97
 #define PET_STORE_MAX 16384
 #define PET_SETTINGS_COUNT 10
+
+/* Values double as dictionary-local firmware protocol IDs and as the stored PET2 protocol byte. */
+typedef enum { PetProtocolFdxB, PetProtocolFdxA, PetProtocolCount } PetProtocol;
+/* Decoded payload bytes; 0 for an unknown protocol value. */
+size_t pet_protocol_size(uint8_t protocol);
+const char* pet_protocol_name(uint8_t protocol);
+
+/* One decoded chip: protocol and its firmware payload, zero-padded to PET_RAW_SIZE. */
+typedef struct {
+    uint8_t protocol;
+    uint8_t raw[PET_RAW_SIZE];
+} PetChip;
 
 typedef enum {
     PetContinuous, PetAutoResume, PetSuppressDuplicates, PetVibration, PetSound,
@@ -47,7 +61,8 @@ typedef struct {
     PetLearningRecord records[PET_LEARNING_MAX];
 } PetLearning;
 void pet_learning_init(PetLearning* learning);
-/* Only call after strict decoder validation. Raw11 contains payload, not the frame CRC.
+/* Only call after strict decoder validation. Raw11 is an FDX-B payload, not the frame CRC;
+ * FDX-A reads are not learned, so PLR1 stays FDX-B only.
  * Mode 0 accepts firmware 125000 or 134200 Hz; modes 1/2 require 134200/125000.
  * Invalid metadata returns false without changing the learning window. */
 bool pet_learning_record(
@@ -61,16 +76,16 @@ size_t pet_learning_encode(const PetLearning* learning, uint8_t* output, size_t 
 bool pet_learning_decode(PetLearning* output, const uint8_t* input, size_t size);
 
 typedef struct {
-    uint8_t raw[PET_RAW_SIZE];
-    uint16_t code;
-    uint64_t national;
-    bool animal;
-    bool extra;
-    char id[17];
+    PetChip chip;
+    uint16_t code; /* FDX-B only. */
+    uint64_t national; /* FDX-B only. */
+    bool animal; /* FDX-B only. */
+    bool extra; /* FDX-B only. */
+    char id[17]; /* FDX-B: 15 or 16 decimal digits. FDX-A: 10 hex digits, parity bits removed. */
 } PetTag;
 
 typedef struct {
-    uint8_t raw[PET_RAW_SIZE];
+    PetChip chip;
     char name[PET_NAME_SIZE];
     char notes[PET_NOTES_SIZE];
     uint32_t first;
@@ -78,7 +93,7 @@ typedef struct {
 } PetProfile;
 
 typedef struct {
-    uint8_t raw[PET_RAW_SIZE];
+    PetChip chip;
     uint32_t timestamp;
 } PetHistory;
 
@@ -96,17 +111,18 @@ typedef struct {
     uint32_t started;
     uint32_t resume_at;
     bool has_last;
-    uint8_t last[PET_RAW_SIZE];
+    PetChip last;
 } PetScan;
 
 typedef bool (*PetWrite)(const char* text, size_t size, void* context);
 
-bool pet_tag_parse(PetTag* tag, const uint8_t* raw, size_t size);
+/* Rejects unknown protocols and FDX-A payloads with nonzero padding. */
+bool pet_tag_parse(PetTag* tag, const PetChip* chip);
 const char* pet_code_kind(uint16_t code);
 void pet_database_init(PetDatabase* db);
-int pet_profile_find(const PetDatabase* db, const uint8_t* raw);
+int pet_profile_find(const PetDatabase* db, const PetChip* chip);
 /* Returns false at profile capacity, without modifying the database. History is a rolling window. */
-bool pet_record(PetDatabase* db, const uint8_t* raw, uint32_t timestamp);
+bool pet_record(PetDatabase* db, const PetChip* chip, uint32_t timestamp);
 void pet_profile_delete(PetDatabase* db, uint16_t index);
 void pet_history_clear(PetDatabase* db);
 typedef enum { PetFileCurrent, PetFileBackup, PetFileTemporary } PetFile;
@@ -118,12 +134,14 @@ typedef struct {
 /* Install an already synced temporary file. Keep the old current file recoverable on failure. */
 bool pet_store_replace(const PetStorageOps* ops, void* context);
 
+/* Always writes PET2, which stores a protocol byte before each payload. */
 size_t pet_store_encode(const PetDatabase* db, uint8_t* output, size_t capacity);
-/* On failure, output is unspecified. Callers load into a separate candidate database. */
+/* Reads PET2 and legacy PET1 (FDX-B only). On failure, output is unspecified.
+ * Callers load into a separate candidate database. */
 bool pet_store_decode(PetDatabase* output, const uint8_t* input, size_t size);
 bool pet_export(const PetDatabase* db, bool json, PetWrite write, void* context);
 void pet_scan_start(PetScan* scan, uint32_t now, bool manual);
 void pet_scan_cancel(PetScan* scan);
 bool pet_scan_timeout(PetScan* scan, uint32_t now, bool continuous);
-bool pet_scan_accept(PetScan* scan, const uint8_t* raw, bool suppress, bool resume, uint32_t now);
+bool pet_scan_accept(PetScan* scan, const PetChip* chip, bool suppress, bool resume, uint32_t now);
 bool pet_scan_resume_due(PetScan* scan, uint32_t now);

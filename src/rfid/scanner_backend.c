@@ -9,7 +9,8 @@
 #include <stdio.h>
 
 #define PET_CAPTURE_CAPACITY 512u
-#define PET_FDXB_BYTES 11u
+/* Largest payload of any dictionary protocol (FDX-B). */
+#define PET_DATA_MAX 11u
 #define PET_STABILIZE_MS 450u
 #define PET_DROP_MS 50u
 #define PET_SIGNAL_PAIRS 64u
@@ -46,7 +47,8 @@ struct PetScanner {
     bool carrier_owned;
     bool capture_owned;
     bool claim_owned;
-    bool last_valid;
+    ProtocolId last_protocol; /* PROTOCOL_NO until a frame is accepted. */
+    ProtocolId detected_protocol; /* Dictionary-local ID of the validated read. */
     uint32_t matches;
     uint64_t signal_pulse;
     uint64_t signal_period;
@@ -55,7 +57,7 @@ struct PetScanner {
     uint32_t session_acquisitions;
     bool session_active;
     uint32_t frame_last_ms;
-    uint8_t last_data[PET_FDXB_BYTES];
+    uint8_t last_data[PET_DATA_MAX];
 };
 
 /* No public firmware-wide RFID lease exists. This claim covers this app only. */
@@ -187,7 +189,7 @@ static void reset_feedback(PetScanner* scanner) {
 }
 
 static void reset_decode(PetScanner* scanner) {
-    scanner->last_valid = false;
+    scanner->last_protocol = PROTOCOL_NO;
     scanner->matches = 0;
     reset_feedback(scanner);
     protocol_dict_decoders_start(scanner->dict);
@@ -301,31 +303,35 @@ static bool decode_pair(PetScanner* scanner, const PetCapture* pair) {
         scanner->signal_period = 0;
         scanner->signal_pairs = 0;
     }
-    ProtocolId protocol = protocol_dict_decoders_feed_by_id(scanner->dict, 0, true, pair->pulse);
+    ProtocolId protocol = protocol_dict_decoders_feed(scanner->dict, true, pair->pulse);
     if(protocol == PROTOCOL_NO) {
-        protocol = protocol_dict_decoders_feed_by_id(
-            scanner->dict, 0, false, pair->period - pair->pulse);
+        protocol = protocol_dict_decoders_feed(scanner->dict, false, pair->period - pair->pulse);
     }
     if(protocol == PROTOCOL_NO) return false;
 
-    uint8_t data[PET_FDXB_BYTES];
-    protocol_dict_get_data(scanner->dict, 0, data, sizeof(data));
+    uint8_t data[PET_DATA_MAX];
+    size_t size = protocol_dict_get_data_size(scanner->dict, protocol);
+    protocol_dict_get_data(scanner->dict, protocol, data, sizeof(data));
     lock(scanner);
     scanner->status.decoder_events++;
     scanner->status.configurations[scanner->status.active_mode].decoder_events++;
     scanner->status.frame_sensed = true;
     scanner->frame_last_ms = now_ms();
     unlock(scanner);
-    if(scanner->last_valid && memcmp(scanner->last_data, data, sizeof(data)) == 0) {
+    /* Like the firmware worker: repeats must match both protocol and payload. */
+    if(scanner->last_protocol == protocol && memcmp(scanner->last_data, data, size) == 0) {
         scanner->matches++;
         lock(scanner);
         scanner->status.configurations[scanner->status.active_mode].decoded_matches++;
         unlock(scanner);
-        if(scanner->matches >= protocol_dict_get_validate_count(scanner->dict, 0)) return true;
+        if(scanner->matches >= protocol_dict_get_validate_count(scanner->dict, protocol)) {
+            scanner->detected_protocol = protocol;
+            return true;
+        }
     } else {
-        scanner->last_valid = true;
+        scanner->last_protocol = protocol;
         scanner->matches = 0;
-        memcpy(scanner->last_data, data, sizeof(data));
+        memcpy(scanner->last_data, data, size);
     }
     protocol_dict_decoders_start(scanner->dict);
     return false;
@@ -384,14 +390,14 @@ static void firmware_callback(LFRFIDWorkerReadResult result, ProtocolId protocol
     case LFRFIDWorkerReadSenseCardEnd:
         lock(scanner);
         scanner->status.frame_sensed = result == LFRFIDWorkerReadSenseCardStart;
-        if(result == LFRFIDWorkerReadSenseCardStart && protocol == 0) {
+        if(result == LFRFIDWorkerReadSenseCardStart && protocol != PROTOCOL_NO) {
             scanner->frame_last_ms = now_ms();
             scanner->status.configurations[PetScannerFirmware].decoder_events++;
         }
         unlock(scanner);
         break;
     case LFRFIDWorkerReadDone:
-        if(protocol == 0) {
+        if(protocol != PROTOCOL_NO) {
             scanner->detected_ms = now_ms() - scanner->started_ms;
             atomic_store_explicit(&scanner->firmware_result, protocol, memory_order_release);
         }
@@ -428,7 +434,7 @@ static bool firmware_run(PetScanner* scanner) {
             lfrfid_worker_read_start(worker, read_type, firmware_callback, scanner);
             set_state(scanner, PetScannerReading);
             while(!interrupted(scanner)) {
-                if(atomic_load_explicit(&scanner->firmware_result, memory_order_acquire) == 0) {
+                if(atomic_load_explicit(&scanner->firmware_result, memory_order_acquire) != PROTOCOL_NO) {
                     detected = true;
                     break;
                 }
@@ -439,10 +445,11 @@ static bool firmware_run(PetScanner* scanner) {
         lfrfid_worker_stop(worker);
         lfrfid_worker_stop_thread(worker);
         if(!interrupted(scanner) &&
-           atomic_load_explicit(&scanner->firmware_result, memory_order_acquire) == 0) {
+           atomic_load_explicit(&scanner->firmware_result, memory_order_acquire) != PROTOCOL_NO) {
             detected = true;
         }
     }
+    if(detected) scanner->detected_protocol = atomic_load(&scanner->firmware_result);
     lfrfid_worker_free(worker);
     return detected;
 }
@@ -488,7 +495,7 @@ static int32_t scanner_thread(void* context) {
     unlock(scanner);
     /* Keep the claim until stop joins this thread, including late polling. */
     atomic_store_explicit(&scanner->running, false, memory_order_release);
-    if(detected) atomic_store_explicit(&scanner->result, 0, memory_order_release);
+    if(detected) atomic_store_explicit(&scanner->result, scanner->detected_protocol, memory_order_release);
     return 0;
 }
 
@@ -532,7 +539,7 @@ bool pet_scanner_start(PetScanner* scanner, const PetScannerConfig* config) {
         fail(scanner, "Invalid scanner configuration.");
         return false;
     }
-    if(protocol_dict_get_data_size(scanner->dict, 0) != PET_FDXB_BYTES ||
+    if(protocol_dict_get_data_size(scanner->dict, 0) != PET_DATA_MAX ||
        protocol_dict_get_validate_count(scanner->dict, 0) == 0) {
         fail(scanner, "Scanner requires the firmware FDX-B dictionary.");
         return false;

@@ -10,6 +10,9 @@
 #ifdef PET_REAL_FDXB
 #include <toolbox/protocols/protocol.h>
 extern const ProtocolBase protocol_fdx_b;
+extern const ProtocolBase protocol_fdx_a;
+/* Dictionary-local IDs match the app: FDX-B at 0, FDX-A at 1. */
+static const ProtocolBase* const real_protocols[] = {&protocol_fdx_b, &protocol_fdx_a};
 #endif
 
 struct FuriMutex { pthread_mutex_t native; };
@@ -24,8 +27,10 @@ struct ProtocolDict {
     uint8_t data[11];
     uint32_t frames, feeds, starts;
     size_t size;
+    ProtocolId protocol; /* Mock frames decode as this dictionary-local protocol. */
 #ifdef PET_REAL_FDXB
-    void* decoder;
+    void* decoders[2];
+    const ProtocolBase* encoder_protocol;
     void* encoder;
 #endif
 };
@@ -36,7 +41,8 @@ enum {ScenarioQuiet, ScenarioFrames, ScenarioChanged, ScenarioOverflow, Scenario
       ScenarioReal, ScenarioBadCRC, ScenarioBadControl, ScenarioSignal, ScenarioFirstFrame,
       ScenarioFirmwareFeedback, ScenarioFrameRecovery, ScenarioHoldFrames,
       ScenarioHoldSignal, ScenarioHoldLost, ScenarioHoldFrameLost, ScenarioHoldMismatches,
-      ScenarioFirmwareSignal, ScenarioFirmwareFirstFrame, ScenarioSecondCarrierFrames, ScenarioFirmwareLateRead};
+      ScenarioFirmwareSignal, ScenarioFirmwareFirstFrame, ScenarioSecondCarrierFrames, ScenarioFirmwareLateRead,
+      ScenarioMixedProtocols, ScenarioRealFdxa, ScenarioRealFdxaBadParity};
 static atomic_uint ticks;
 static atomic_int capture_starts, carrier_starts, firmware_reads, stage_seen, join_started;
 static atomic_bool tim1, tim2;
@@ -123,6 +129,7 @@ static void generate(void) {
     case ScenarioChanged:
     case ScenarioFirstFrame:
     case ScenarioSecondCarrierFrames:
+    case ScenarioMixedProtocols:
         if(scenario == ScenarioFirstFrame && generated == 1) feedback_checkpoint();
         if(generated < 8) { pair(128, 256); generated++; }
         break;
@@ -192,13 +199,16 @@ static void generate(void) {
     case ScenarioReal:
     case ScenarioBadCRC:
     case ScenarioBadControl:
+    case ScenarioRealFdxa:
+    case ScenarioRealFdxaBadParity:
         if(pause_first_frame && active_dict->frames == 1 && !generated) {
             generated = 1;
             feedback_checkpoint();
         }
         for(unsigned i = 0; i < 16; i++) {
-            LevelDuration positive = protocol_fdx_b.encoder.yield(active_dict->encoder);
-            LevelDuration negative = protocol_fdx_b.encoder.yield(active_dict->encoder);
+            const ProtocolBase* encoder = active_dict->encoder_protocol;
+            LevelDuration positive = encoder->encoder.yield(active_dict->encoder);
+            LevelDuration negative = encoder->encoder.yield(active_dict->encoder);
             assert(level_duration_get_level(positive));
             assert(!level_duration_get_level(negative));
             uint32_t hz = (uint32_t)frequencies[atomic_load(&carrier_starts) - 1];
@@ -250,7 +260,8 @@ void furi_delay_ms(uint32_t ms) {
             LFRFIDWorkerReadDone, LFRFIDWorkerReadDone,
         };
         unsigned event = generated++;
-        firmware_cb(events[event], event == 6 ? 1 : 0, firmware_context);
+        /* ReadDone without a protocol is ignored; FDX-A (local ID 1) is a validated read. */
+        firmware_cb(events[event], event == 6 ? PROTOCOL_NO : event == 7 ? 1 : 0, firmware_context);
         feedback_checkpoint();
     }
     struct timespec pause = {.tv_nsec = 10000};
@@ -315,32 +326,40 @@ void furi_hal_rfid_tim_read_capture_stop(void) {
 void furi_hal_power_insomnia_enter(void) { assert(atomic_fetch_add(&insomnia, 1) == 0); }
 void furi_hal_power_insomnia_exit(void) { assert(atomic_fetch_sub(&insomnia, 1) == 1); }
 size_t protocol_dict_get_data_size(ProtocolDict* dict, size_t protocol) {
-    assert(protocol == 0); return dict->size;
+    assert(protocol <= 1); return protocol ? 5 : dict->size;
 }
 uint32_t protocol_dict_get_validate_count(ProtocolDict* dict, size_t protocol) {
-    UNUSED(dict); assert(protocol == 0); return 3;
+    UNUSED(dict); assert(protocol <= 1); return 3;
 }
 void protocol_dict_get_data(ProtocolDict* dict, size_t protocol, uint8_t* data, size_t size) {
-    assert(protocol == 0 && size == 11);
+    size_t protocol_size = protocol_dict_get_data_size(dict, protocol);
+    assert(size >= protocol_size); /* Firmware furi_checks this. */
 #ifdef PET_REAL_FDXB
-    if(dict->decoder) memcpy(dict->data, protocol_fdx_b.get_data(dict->decoder), size);
+    if(dict->decoders[protocol])
+        memcpy(dict->data, real_protocols[protocol]->get_data(dict->decoders[protocol]), protocol_size);
 #endif
-    memcpy(data, dict->data, size);
+    memcpy(data, dict->data, protocol_size);
 }
 void protocol_dict_decoders_start(ProtocolDict* dict) {
     dict->starts++;
     if(capture_becomes_busy) tim2 = true;
     stage(StageDecoder);
 #ifdef PET_REAL_FDXB
-    if(dict->decoder) protocol_fdx_b.decoder.start(dict->decoder);
+    for(size_t i = 0; i < COUNT_OF(dict->decoders); ++i)
+        if(dict->decoders[i]) real_protocols[i]->decoder.start(dict->decoders[i]);
 #endif
 }
-ProtocolId protocol_dict_decoders_feed_by_id(ProtocolDict* dict, size_t protocol, bool level, uint32_t duration) {
-    assert(protocol == 0); dict->feeds++;
+ProtocolId protocol_dict_decoders_feed(ProtocolDict* dict, bool level, uint32_t duration) {
+    dict->feeds++;
 #ifdef PET_REAL_FDXB
-    if(dict->decoder) {
-        if(protocol_fdx_b.decoder.feed(dict->decoder, level, duration)) { dict->frames++; return 0; }
-        return PROTOCOL_NO;
+    if(dict->decoders[0]) {
+        /* Like the firmware: every decoder sees every edge; the first ready one wins. */
+        ProtocolId ready = PROTOCOL_NO;
+        for(size_t i = 0; i < COUNT_OF(dict->decoders); ++i)
+            if(real_protocols[i]->decoder.feed(dict->decoders[i], level, duration) && ready == PROTOCOL_NO)
+                ready = (ProtocolId)i;
+        if(ready != PROTOCOL_NO) dict->frames++;
+        return ready;
     }
 #endif
     if(scenario == ScenarioSignal || scenario == ScenarioHoldSignal || scenario == ScenarioHoldLost)
@@ -351,7 +370,8 @@ ProtocolId protocol_dict_decoders_feed_by_id(ProtocolDict* dict, size_t protocol
     /* Four equal frames must follow the changed candidate, not just four total. */
     dict->data[0] = scenario == ScenarioHoldMismatches ? (uint8_t)(dict->frames % 2) :
                     scenario == ScenarioChanged && dict->frames >= 3 ? 2 : 1;
-    return 0;
+    /* Equal payloads under alternating protocols are never repeats. */
+    return scenario == ScenarioMixedProtocols ? (ProtocolId)(dict->frames % 2) : dict->protocol;
 }
 LFRFIDWorker* lfrfid_worker_alloc(ProtocolDict* dict) {
     UNUSED(dict); stage(StageFirmwareAlloc);
@@ -515,6 +535,22 @@ static void test_policy_and_results(void) {
         assert(s.state == PetScannerTimedOut && s.validated_detections == 0);
         assert(!s.signal_sensed && !s.frame_sensed);
         assert(!pet_scanner_take_result(scanner, &id));
+        pet_scanner_free(scanner);
+    }
+    /* Native modes report any validated dictionary protocol: FDX-A is local ID 1. */
+    for(int mode = PetScannerNativeFDXB; mode <= PetScannerNativeStandard; mode++) {
+        reset(); scenario = ScenarioFrames;
+        ProtocolDict dict; PetScanner* scanner = allocate(&dict); dict.protocol = 1;
+        PetScannerConfig cfg = config((PetScannerMode)mode, 1000);
+        assert(pet_scanner_start(scanner, &cfg));
+        PetScannerStatus s = await_terminal(scanner);
+        assert(s.state == PetScannerDetected && dict.frames == 4 && s.decoder_events == 4);
+        ProtocolId id = -1; assert(pet_scanner_take_result(scanner, &id) && id == 1);
+        reset(); scenario = ScenarioMixedProtocols; dict.frames = 0;
+        assert(pet_scanner_start(scanner, &cfg));
+        s = await_terminal(scanner);
+        assert(s.state == PetScannerTimedOut && dict.frames == 8 && s.decoder_events == 8);
+        assert(!s.configurations[mode].decoded_matches && !pet_scanner_take_result(scanner, &id));
         pet_scanner_free(scanner);
     }
     reset(); ProtocolDict dict; PetScanner* scanner = allocate(&dict);
@@ -694,7 +730,7 @@ static void test_firmware_feedback(void) {
     PetScannerStatus s = await_terminal(scanner);
     assert(s.state == PetScannerDetected && s.validated_detections == 1);
     assert(!s.signal_sensed && !s.frame_sensed);
-    ProtocolId id; assert(pet_scanner_take_result(scanner, &id) && id == 0);
+    ProtocolId id; assert(pet_scanner_take_result(scanner, &id) && id == 1);
     pet_scanner_free(scanner);
 }
 
@@ -799,25 +835,37 @@ bool iso_3166_get_full_name(void* storage, uint16_t code, FuriString* string) { 
 bool iso_3166_get_two_letter(void* storage, uint16_t code, FuriString* string) { UNUSED(storage); UNUSED(code); UNUSED(string); return false; }
 int furi_hal_rtc_get_locale_units(void) { return 0; }
 static void test_real_decoder(void) {
-    for(int kind = ScenarioReal; kind <= ScenarioBadControl; kind++) {
+    static const uint8_t fdxb[11] = {0xDE,0xC0,0,0,0x2F,0xB8,0,1,0,0,0};
+    /* FDX-A bytes carry odd parity in bit 7; 0x33 has even parity and must be rejected. */
+    static const uint8_t fdxa[5] = {0x01,0x23,0xB3,0x67,0x89};
+    static const uint8_t fdxa_bad_parity[5] = {0x01,0x23,0x33,0x67,0x89};
+    const int kinds[] = {ScenarioReal, ScenarioBadCRC, ScenarioBadControl, ScenarioRealFdxa, ScenarioRealFdxaBadParity};
+    for(unsigned k = 0; k < COUNT_OF(kinds); k++) {
     for(PetScannerMode mode = PetScannerNativeFDXB; mode <= PetScannerNativeStandard; ++mode) {
+        int kind = kinds[k];
         reset(); scenario = kind; ProtocolDict dict; PetScanner* scanner = allocate(&dict);
-        dict.decoder = protocol_fdx_b.alloc(); dict.encoder = protocol_fdx_b.alloc();
-        uint8_t expected[11] = {0xDE,0xC0,0,0,0x2F,0xB8,0,1,0,0,0};
-        memcpy(protocol_fdx_b.get_data(dict.encoder), expected, sizeof(expected));
-        assert(protocol_fdx_b.encoder.start(dict.encoder));
+        ProtocolId expected_id = kind >= ScenarioRealFdxa ? 1 : 0;
+        const uint8_t* expected = expected_id ? (kind == ScenarioRealFdxa ? fdxa : fdxa_bad_parity) : fdxb;
+        size_t size = expected_id ? sizeof(fdxa) : sizeof(fdxb);
+        bool valid = kind == ScenarioReal || kind == ScenarioRealFdxa;
+        /* Both real decoders see every capture, as in the app's dictionary. */
+        for(size_t i = 0; i < COUNT_OF(dict.decoders); ++i) dict.decoders[i] = real_protocols[i]->alloc();
+        dict.encoder_protocol = real_protocols[expected_id];
+        dict.encoder = dict.encoder_protocol->alloc();
+        memcpy(dict.encoder_protocol->get_data(dict.encoder), expected, size);
+        assert(dict.encoder_protocol->encoder.start(dict.encoder));
         /* These fields are only used by a test fixture to corrupt over-air bits.
          * The decoder itself remains the real, unmodified firmware function. */
-        if(kind != ScenarioReal) {
+        if(kind == ScenarioBadCRC || kind == ScenarioBadControl) {
             struct EncoderLayout { bool last_short, last_level; size_t encoded_index; uint8_t encoded[18]; };
             struct EncoderLayout* encoder = dict.encoder;
             unsigned bit = kind == ScenarioBadCRC ? 84u : 11u;
             encoder->encoded[bit / 8] ^= (uint8_t)(1u << (7u - bit % 8));
         }
         PetScannerConfig cfg = config(mode, 2000);
-        pause_first_frame = kind == ScenarioReal;
+        pause_first_frame = valid;
         assert(pet_scanner_start(scanner, &cfg));
-        if(kind == ScenarioReal) {
+        if(valid) {
             PetScannerStatus first = await_feedback(scanner, 1);
             assert(first.state == PetScannerReading && first.frame_sensed);
             assert(first.decoder_events == 1 && !first.validated_detections);
@@ -825,15 +873,16 @@ static void test_real_decoder(void) {
             release_feedback(1);
         }
         PetScannerStatus s = await_terminal(scanner);
-        if(kind == ScenarioReal) {
+        if(valid) {
             assert(s.state == PetScannerDetected && dict.frames == 4);
-            assert(memcmp(dict.data, expected, sizeof(expected)) == 0);
-            ProtocolId id; assert(pet_scanner_take_result(scanner, &id) && id == 0);
+            assert(memcmp(dict.data, expected, size) == 0);
+            ProtocolId id; assert(pet_scanner_take_result(scanner, &id) && id == expected_id);
         } else {
             assert(s.state == PetScannerTimedOut && dict.frames == 0 && s.validated_detections == 0);
             assert(!s.decoder_events && !s.frame_sensed);
         }
-        protocol_fdx_b.free(dict.decoder); protocol_fdx_b.free(dict.encoder);
+        for(size_t i = 0; i < COUNT_OF(dict.decoders); ++i) real_protocols[i]->free(dict.decoders[i]);
+        dict.encoder_protocol->free(dict.encoder);
         pet_scanner_free(scanner);
     }
     }
@@ -857,7 +906,7 @@ int main(void) {
     cancel_at(StageFirmwareRead, PetScannerAutoDetect, 1);
 #ifdef PET_REAL_FDXB
     test_real_decoder();
-    puts("native scanner: pinned firmware FDX-B timings, CRC and control rejection passed");
+    puts("native scanner: pinned firmware FDX-B/FDX-A timings, CRC, control and parity rejection passed");
 #endif
     puts("native scanner: HAL seams, cancellation stages, auto policy, overflow, validation and cleanup passed");
     return 0;

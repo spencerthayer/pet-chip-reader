@@ -36,14 +36,14 @@ void pet_documentation_ready(void* context, void* argument) {
     const char* screen = argument ? argument : "home";
     /* Same payload encoding as tests/test_pet_core.c make_tag(985, 123).
        This is not a decoder callback, validated RF read, or learned success. */
-    uint8_t raw[PET_RAW_SIZE] = {0};
+    PetChip chip = {.protocol = PetProtocolFdxB};
     const uint64_t fields[] = {123, 985, 1};
     const unsigned starts[] = {0, 38, 63};
     const unsigned counts[] = {38, 10, 1};
     for(unsigned field = 0; field < 3; ++field) {
         for(unsigned i = 0; i < counts[field]; ++i) {
             unsigned bit = starts[field] + i;
-            raw[bit / 8] |= ((fields[field] >> i) & 1u) << (7 - bit % 8);
+            chip.raw[bit / 8] |= ((fields[field] >> i) & 1u) << (7 - bit % 8);
         }
     }
     pet_database_init(app->db);
@@ -53,11 +53,11 @@ void pet_documentation_ready(void* context, void* argument) {
     app->scanner_settings_locked = false;
     app->learning_locked = false;
     /* Fixed synthetic RTC timestamp: 2026-01-02 12:00:00 UTC. No RTC writes. */
-    pet_record(app->db, raw, 1767355200u);
+    pet_record(app->db, &chip, 1767355200u);
     app->profile = 0;
     snprintf(app->db->profiles[0].name, PET_NAME_SIZE, "Milo");
     snprintf(app->db->profiles[0].notes, PET_NOTES_SIZE, "Demo profile");
-    pet_tag_parse(&app->tag, raw, sizeof(raw));
+    pet_tag_parse(&app->tag, &chip);
     app->detection_saved = true;
     app->detection_recorded = true;
     app->scan_attempted = false;

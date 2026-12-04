@@ -134,6 +134,7 @@ typedef struct {
     bool detection_saved;
     bool detection_recorded;
     bool recognized_temperature;
+    bool fdxa_available; /* Firmware FDX-A descriptor found: dictionary-local ID 1. */
     bool backlight_held;
     FuriHalAdcHandle* adc;
     uint16_t* signal_samples;
@@ -617,15 +618,19 @@ static void start_scan_mode(PetApp* app, bool manual, PetScannerMode mode) {
 static void show_result(PetApp* app) {
     app->page = PageResult;
     widget_reset(app->widget);
-    const char* title = "FDX-B detected";
-    int p = pet_profile_find(app->db, app->tag.raw);
+    char detected[24];
+    snprintf(detected, sizeof(detected), "%s detected", pet_protocol_name(app->tag.chip.protocol));
+    const char* title = detected;
+    int p = pet_profile_find(app->db, &app->tag.chip);
     if(app->db->settings[PetSavedNames] && p >= 0 && app->db->profiles[p].name[0]) title = app->db->profiles[p].name;
     widget_add_text_box_element(app->widget, 0, 0, 128, 14, AlignCenter, AlignTop, title, true);
     const char* id = app->db->settings[PetFullId] ? app->tag.id : "Identifier hidden";
     widget_add_string_element(app->widget, 64, 27, AlignCenter, AlignBottom, FontPrimary, id);
     char extra[48];
-    if(app->db->settings[PetDecodedFields]) snprintf(extra, sizeof(extra), "%s %u", pet_code_kind(app->tag.code), app->tag.code);
-    else snprintf(extra, sizeof(extra), "FDX-B decoder validated");
+    if(!app->db->settings[PetDecodedFields])
+        snprintf(extra, sizeof(extra), "%s decoder validated", pet_protocol_name(app->tag.chip.protocol));
+    else if(app->tag.chip.protocol == PetProtocolFdxA) snprintf(extra, sizeof(extra), "No country or maker code");
+    else snprintf(extra, sizeof(extra), "%s %u", pet_code_kind(app->tag.code), app->tag.code);
     widget_add_string_element(app->widget, 64, 39, AlignCenter, AlignBottom, FontSecondary, extra);
     widget_add_string_element(app->widget, 64, 49, AlignCenter, AlignBottom, FontSecondary,
         app->scan.state == PetResumePending ? "Resuming in 3s. OK: details." : (app->detection_saved ? "Saved Pet" : "Not saved"));
@@ -646,7 +651,7 @@ static void show_profiles(PetApp* app) {
     menu_begin(app, PageProfiles, "Pet profiles (max 48)");
     for(unsigned i = 0; i < app->db->profile_count; ++i) {
         PetProfile* p = &app->db->profiles[i];
-        PetTag tag; pet_tag_parse(&tag, p->raw, PET_RAW_SIZE);
+        PetTag tag; pet_tag_parse(&tag, &p->chip);
         menu_item(app, app->db->settings[PetSavedNames] && p->name[0] ? p->name : tag.id, EventProfileBase + i);
     }
     if(!app->db->profile_count) menu_item(app, "No saved profiles", EventResultBack);
@@ -655,7 +660,7 @@ static void show_profiles(PetApp* app) {
 static void show_history(PetApp* app) {
     menu_begin(app, PageHistory, "Recent scans (max 128)");
     for(int i = app->db->history_count - 1; i >= 0; --i) {
-        PetTag tag; pet_tag_parse(&tag, app->db->history[i].raw, PET_RAW_SIZE);
+        PetTag tag; pet_tag_parse(&tag, &app->db->history[i].chip);
         menu_item(app, tag.id, EventHistoryBase + i);
     }
     if(!app->db->history_count) menu_item(app, "No saved scans", EventResultBack);
@@ -664,7 +669,7 @@ static void show_history(PetApp* app) {
 static void show_profile_actions(PetApp* app) {
     if(app->profile < 0 || app->profile >= app->db->profile_count) { show_profiles(app); return; }
     PetProfile* p = &app->db->profiles[app->profile];
-    pet_tag_parse(&app->tag, p->raw, PET_RAW_SIZE);
+    pet_tag_parse(&app->tag, &p->chip);
     menu_begin(app, PageProfile, p->name[0] ? p->name : app->tag.id);
     menu_item(app, "Details / dates / notes", EventDetails);
     menu_item(app, "Edit pet name", EventName);
@@ -676,38 +681,48 @@ static void show_profile_actions(PetApp* app) {
 static void show_profile(PetApp* app) {
     if(app->profile < 0 || app->profile >= app->db->profile_count) { show_profiles(app); return; }
     PetProfile* p = &app->db->profiles[app->profile];
-    pet_tag_parse(&app->tag, p->raw, PET_RAW_SIZE);
+    pet_tag_parse(&app->tag, &p->chip);
     app->page = PageProfile;
     widget_reset(app->widget);
+    char chip_title[24];
+    snprintf(chip_title, sizeof(chip_title), "%s chip ID", pet_protocol_name(app->tag.chip.protocol));
     widget_add_text_box_element(app->widget, 0, 0, 128, 12, AlignCenter, AlignTop,
-        app->db->settings[PetSavedNames] && p->name[0] ? p->name : "FDX-B chip ID", true);
-    if(app->db->settings[PetFullId]) {
+        app->db->settings[PetSavedNames] && p->name[0] ? p->name : chip_title, true);
+    if(!app->db->settings[PetFullId]) {
+        widget_add_string_element(app->widget, 64, 32, AlignCenter, AlignBottom, FontSecondary, "Identifier hidden");
+    } else if(app->tag.chip.protocol == PetProtocolFdxA) {
+        /* FontBigNumbers has no hex letters. */
+        widget_add_string_element(app->widget, 64, 36, AlignCenter, AlignBottom, FontPrimary, app->tag.id);
+    } else {
         char first[9];
         snprintf(first, sizeof(first), "%.8s", app->tag.id);
         widget_add_string_element(app->widget, 64, 31, AlignCenter, AlignBottom, FontBigNumbers, first);
         widget_add_string_element(app->widget, 64, 51, AlignCenter, AlignBottom, FontBigNumbers, app->tag.id + 8);
-    } else {
-        widget_add_string_element(app->widget, 64, 32, AlignCenter, AlignBottom, FontSecondary, "Identifier hidden");
     }
     widget_add_button_element(app->widget, GuiButtonTypeLeft, "Back", button_callback, app);
     widget_add_button_element(app->widget, GuiButtonTypeRight, "Actions", button_callback, app);
     view_dispatcher_switch_to_view(app->dispatcher, ViewWidget);
 }
 static void show_details(PetApp* app, PetPage back) {
-    furi_string_printf(app->content, "Protocol: FDX-B\n");
+    uint8_t protocol = app->tag.chip.protocol;
+    furi_string_printf(app->content, "Protocol: %s\n", pet_protocol_name(protocol));
     if(app->db->settings[PetFullId]) furi_string_cat_printf(app->content, "ID: %s\n", app->tag.id);
-    if(app->db->settings[PetDecodedFields]) {
+    if(app->db->settings[PetDecodedFields] && protocol == PetProtocolFdxA) {
+        furi_string_cat(app->content, "FECAVA ID: 35 data bits as hex. Per-byte odd parity checked at read, not shown.\n"
+            "No country, manufacturer, flags or temperature.\n");
+    } else if(app->db->settings[PetDecodedFields]) {
         furi_string_cat_printf(app->content, "%s: %u\nNational: %012" PRIu64 "\nAnimal: %s\nExtra-data flag: %s\n",
             pet_code_kind(app->tag.code), app->tag.code, app->tag.national,
             app->tag.animal ? "Yes" : "No", app->tag.extra ? "Yes" : "No");
         if(app->tag.code >= 1000) furi_string_cat(app->content, "Not a standard 15-digit ID\n");
-        furi_string_cat_printf(app->content, "Extra bytes: %02X%02X%02X\n", app->tag.raw[8], app->tag.raw[9], app->tag.raw[10]);
+        furi_string_cat_printf(app->content, "Extra bytes: %02X%02X%02X\n", app->tag.chip.raw[8], app->tag.chip.raw[9], app->tag.chip.raw[10]);
         if(app->recognized_temperature && app->tag.extra)
             furi_string_cat_printf(app->content, "Firmware temperature: %s\nNot a clinical measurement.\n", app->temperature);
     }
     furi_string_cat(app->content, "Raw decoded (not RF frame):\n");
-    for(unsigned i = 0; i < PET_RAW_SIZE; ++i) furi_string_cat_printf(app->content, "%02X%s", app->tag.raw[i], (i + 1) % 6 ? " " : "\n");
-    int index = pet_profile_find(app->db, app->tag.raw);
+    size_t raw_size = pet_protocol_size(protocol);
+    for(unsigned i = 0; i < raw_size; ++i) furi_string_cat_printf(app->content, "%02X%s", app->tag.chip.raw[i], (i + 1) % 6 ? " " : "\n");
+    int index = pet_profile_find(app->db, &app->tag.chip);
     if(index >= 0) {
         PetProfile* p = &app->db->profiles[index];
         char first[32], last[32]; format_date(p->first, first, sizeof(first)); format_date(p->last, last, sizeof(last));
@@ -1327,7 +1342,7 @@ static bool custom_callback(void* context, uint32_t event) {
         unsigned index = event - EventHistoryBase;
         if(index < app->db->history_count) {
             PetHistory* h = &app->db->history[index];
-            pet_tag_parse(&app->tag, h->raw, PET_RAW_SIZE);
+            pet_tag_parse(&app->tag, &h->chip);
             app->recognized_temperature = false;
             char date[32]; format_date(h->timestamp, date, sizeof(date));
             show_details(app, PageHistory);
@@ -1383,11 +1398,11 @@ static bool custom_callback(void* context, uint32_t event) {
         show_text(app, PageMessage, PagePinMenu);
         break;
     case EventSave: {
-        app->profile = pet_profile_find(app->db, app->tag.raw);
+        app->profile = pet_profile_find(app->db, &app->tag.chip);
         if(!app->detection_recorded) {
-            if(!pet_record(app->db, app->tag.raw, timestamp())) { show_message(app, "Profile capacity reached (48). Delete a profile first.", PageActions); break; }
+            if(!pet_record(app->db, &app->tag.chip, timestamp())) { show_message(app, "Profile capacity reached (48). Delete a profile first.", PageActions); break; }
             app->detection_recorded = true;
-            app->profile = pet_profile_find(app->db, app->tag.raw);
+            app->profile = pet_profile_find(app->db, &app->tag.chip);
             app->dirty = true;
         }
         app->detection_saved = save_database(app, app->db);
@@ -1441,7 +1456,8 @@ static bool custom_callback(void* context, uint32_t event) {
     case EventJson: export_database(app, true); break;
     case EventHelp:
         furi_string_printf(app->content,
-            "FDX-B only. No FDX-A/HDX.\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% rise when the receive pin crosses the comparator level at FDX-B bit timing, which happens near a chip. Motion and a hand cross it irregularly and stay low. Not RSSI or distance.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            "%s\nScan Pet keeps the " PET_FIRMWARE_SCAN_HELP " reader running without frequency switching. " PET_FIRMWARE_FDXA_HELP " Hold still at least 3 seconds at each location. Move slowly between stops.\nSide lines and rel %% rise when the receive pin crosses the comparator level at FDX-B bit timing, which happens near a chip. FDX-A chips do not raise them. Motion and a hand cross it irregularly and stay low. Not RSSI or distance.\nNative and adaptive tests are opt-in under Advanced. Learned order never changes Scan Pet. Native RF validation remains pending; a failed read does not prove no chip.\nContinuous off: 30-second attempt. Auto resume: result for 3s then scan. Manual restart permits the last chip again.\nProfiles: 48. History: 128. Learned scan settings: 16 validated FDX-B reads, separate from profiles. Reset order in Advanced.\nNo network, writing, owner information or registry modification. Lookup shows AAHA's URL for manual entry.\n\n%s\n%s",
+            app->fdxa_available ? "FDX-B and FDX-A. No HDX." : "FDX-B only: this firmware has no compatible FDX-A decoder. No HDX.",
             app->status, app->dirty ? "Unsaved changes exist in RAM." : "No pending changes.");
         show_text(app, PageMessage, PageHome); break;
     default: return false;
@@ -1482,34 +1498,32 @@ static void tick_callback(void* context) {
     if(app->scan.state == PetScanning && pet_scanner_take_result(app->worker, &protocol)) {
         stop_worker(app);
         app->scan_cancelled = false;
-        if(protocol != 0 || protocol_dict_get_data_size(app->dict, 0) != PET_RAW_SIZE) {
-            pet_scan_cancel(&app->scan);
-            show_message(app, "Unsupported firmware protocol data. Update matching firmware/app.", PageHome);
-            return;
-        }
-        uint8_t raw[PET_RAW_SIZE];
-        protocol_dict_get_data(app->dict, 0, raw, sizeof(raw));
-        bool fresh = pet_scan_accept(&app->scan, raw, app->db->settings[PetSuppressDuplicates], app->db->settings[PetAutoResume], now);
+        /* Dictionary-local IDs equal PetProtocol values. Unused payload bytes stay zero. */
+        PetChip chip = {.protocol = (uint8_t)protocol};
+        protocol_dict_get_data(app->dict, protocol, chip.raw, sizeof(chip.raw));
+        bool fresh = pet_scan_accept(&app->scan, &chip, app->db->settings[PetSuppressDuplicates], app->db->settings[PetAutoResume], now);
         if(fresh) {
             app->detection_saved = false;
             app->detection_recorded = false;
-            pet_tag_parse(&app->tag, raw, sizeof(raw));
-            learn_detection(app, raw);
-            FuriString* rendered = furi_string_alloc();
-            protocol_dict_render_data(app->dict, rendered, 0);
-            const char* temp = strstr(furi_string_get_cstr(rendered), "Temperature: ");
+            pet_tag_parse(&app->tag, &chip);
+            if(chip.protocol == PetProtocolFdxB) learn_detection(app, chip.raw);
             app->recognized_temperature = false;
-            if(app->tag.extra && temp) {
-                temp += strlen("Temperature: ");
-                size_t len = strcspn(temp, "\n");
-                if(len > 0 && len < sizeof(app->temperature) && strncmp(temp, "---", 3) != 0) {
-                    memcpy(app->temperature, temp, len); app->temperature[len] = 0;
-                    app->recognized_temperature = true;
+            if(app->tag.extra) {
+                FuriString* rendered = furi_string_alloc();
+                protocol_dict_render_data(app->dict, rendered, protocol);
+                const char* temp = strstr(furi_string_get_cstr(rendered), "Temperature: ");
+                if(temp) {
+                    temp += strlen("Temperature: ");
+                    size_t len = strcspn(temp, "\n");
+                    if(len > 0 && len < sizeof(app->temperature) && strncmp(temp, "---", 3) != 0) {
+                        memcpy(app->temperature, temp, len); app->temperature[len] = 0;
+                        app->recognized_temperature = true;
+                    }
                 }
+                furi_string_free(rendered);
             }
-            furi_string_free(rendered);
             if(app->db->settings[PetAutoSave]) {
-                if(pet_record(app->db, raw, timestamp())) {
+                if(pet_record(app->db, &chip, timestamp())) {
                     app->detection_recorded = true;
                     app->dirty = true;
                     app->detection_saved = save_database(app, app->db);
@@ -1537,7 +1551,7 @@ static void tick_callback(void* context) {
         pet_scan_cancel(&app->scan);
         stop_worker(app);
         app->scan_cancelled = false;
-        show_message(app, "30-second attempt ended. No validated FDX-B read. This does not mean no chip exists. Reposition and scan again.", PageHome);
+        show_message(app, "30-second attempt ended. No validated FDX-B or FDX-A read. This does not mean no chip exists. Reposition and scan again.", PageHome);
         return;
     }
     if(pet_scan_resume_due(&app->scan, now)) { start_scan(app, false); return; }
@@ -1553,12 +1567,13 @@ static void tick_callback(void* context) {
     }
 }
 
-static const ProtocolBase* find_fdxb_protocol(const ProtocolBase* const* table, size_t count) {
+static const ProtocolBase* find_protocol(
+    const ProtocolBase* const* table, size_t count, const char* name, size_t data_size) {
     /* Enum positions can change without an API-major bump. Search supported tables by name. */
     for(size_t i = 0; i < count; ++i) {
         const ProtocolBase* protocol = table[i];
-        if(protocol && strcmp(protocol->name, "FDX-B") == 0 &&
-           protocol->data_size == PET_RAW_SIZE && protocol->validate_count &&
+        if(protocol && strcmp(protocol->name, name) == 0 &&
+           protocol->data_size == data_size && protocol->validate_count &&
            (protocol->features & LFRFIDFeatureASK)) return protocol;
     }
     return NULL;
@@ -1578,9 +1593,15 @@ int32_t pet_chip_reader_app(void* argument) {
     app->content = furi_string_alloc();
     app->signal_samples = malloc(PET_PIN_SAMPLES * sizeof(uint16_t));
     app->signal_offsets = malloc(PET_PIN_SAMPLES * sizeof(uint32_t));
-    /* Borrow the firmware descriptor. Dictionary-local protocol 0 is FDX-B only. */
-    const ProtocolBase* protocols[] = { find_fdxb_protocol(lfrfid_protocols, LFRFIDProtocolMax) };
-    app->dict = protocols[0] ? protocol_dict_alloc(protocols, 1) : NULL;
+    /* Borrow firmware descriptors. Dictionary-local IDs equal PetProtocol: FDX-B 0, then FDX-A 1
+     * when this firmware has a compatible descriptor. */
+    const ProtocolBase* protocols[PetProtocolCount] = {
+        [PetProtocolFdxB] = find_protocol(lfrfid_protocols, LFRFIDProtocolMax, "FDX-B", PET_RAW_SIZE),
+        [PetProtocolFdxA] = find_protocol(lfrfid_protocols, LFRFIDProtocolMax, "FDX-A", PET_FDXA_SIZE),
+    };
+    app->fdxa_available = protocols[PetProtocolFdxA] != NULL;
+    app->dict = protocols[PetProtocolFdxB] ?
+        protocol_dict_alloc(protocols, app->fdxa_available ? PetProtocolCount : 1) : NULL;
     app->worker = app->dict ? pet_scanner_alloc(app->dict) : NULL;
     app->scan_view = view_alloc();
     view_set_context(app->scan_view, app);

@@ -14,9 +14,9 @@ Target: Momentum mntm-012, API 87.1. Evidence: `api_symbols.csv` from the SDK wh
 | DMA emulation | `furi_hal_rfid_tim_emulate_dma_start`, `furi_hal_rfid_tim_emulate_dma_stop` | `+` | Not read acquisition. Never used by this read-only app |
 | Peripheral state | `furi_hal_bus_is_enabled` | `+` | Busy preflight, not a global reservation API |
 | System-wide RFID initialization | `furi_hal_rfid_init` | `-` | Not callable. Firmware initializes RFID at boot; application must not initialize it again |
-| Decoder descriptor | `lfrfid_protocols` | `+` variable | Borrow FDX-B descriptor into one-protocol dictionary |
-| Decoder initialization/input | `protocol_dict_decoders_start`, `protocol_dict_decoders_feed_by_feature`, `protocol_dict_decoders_feed_by_id`, `protocol_dict_decoders_feed` | `+` | Reuse firmware demodulation/CRC/control validation |
-| Decoded bytes and repeat threshold | `protocol_dict_get_data`, `protocol_dict_get_data_size`, `protocol_dict_get_validate_count` | `+` | Preserve raw bytes and existing worker's repeat threshold |
+| Decoder descriptor | `lfrfid_protocols` | `+` variable | Borrow FDX-B and FDX-A descriptors into one dictionary |
+| Decoder initialization/input | `protocol_dict_decoders_start`, `protocol_dict_decoders_feed_by_feature`, `protocol_dict_decoders_feed_by_id`, `protocol_dict_decoders_feed` | `+` | Native capture feeds every dictionary decoder with `protocol_dict_decoders_feed`; reuse firmware demodulation/CRC/control/parity validation |
+| Decoded bytes and repeat threshold | `protocol_dict_get_data`, `protocol_dict_get_data_size`, `protocol_dict_get_validate_count` | `+` | Preserve raw bytes and each protocol's repeat threshold |
 | Dictionary lifetime/rendering | `protocol_dict_alloc`, `protocol_dict_free`, `protocol_dict_render_data` | `+` | Existing app parser/results stay shared |
 | Firmware compatibility backend | `lfrfid_worker_alloc`, `lfrfid_worker_start_thread`, `lfrfid_worker_read_start`, `lfrfid_worker_stop`, `lfrfid_worker_stop_thread`, `lfrfid_worker_free` | `+` | Retained ASKOnly 125 kHz path |
 | Unleashed ASK134 mode | `LFRFIDWorkerReadTypeASK134` | Not part of Momentum API | Selected only by the separately compiled Unleashed target |

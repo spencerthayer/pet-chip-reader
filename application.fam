@@ -9,7 +9,7 @@ App(
     stack_size=4096,
     fap_category="Tools",
     fap_version="1.6",
-    fap_description="Continuous FDX-B reader with local pet profiles",
+    fap_description="Continuous FDX-B/FDX-A reader with local pet profiles",
     fap_author="Pet Chip Reader contributors",
     sources=["src/*.c", "src/rfid/*.c"],
     cdefines=["PET_FIRMWARE_UNLEASHED"] if os.environ.get("PET_FIRMWARE") == "unleashed" else [],

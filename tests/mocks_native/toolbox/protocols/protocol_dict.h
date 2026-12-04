@@ -9,4 +9,4 @@ size_t protocol_dict_get_data_size(ProtocolDict* dict, size_t protocol);
 uint32_t protocol_dict_get_validate_count(ProtocolDict* dict, size_t protocol);
 void protocol_dict_get_data(ProtocolDict* dict, size_t protocol, uint8_t* data, size_t size);
 void protocol_dict_decoders_start(ProtocolDict* dict);
-ProtocolId protocol_dict_decoders_feed_by_id(ProtocolDict* dict, size_t protocol, bool level, uint32_t duration);
+ProtocolId protocol_dict_decoders_feed(ProtocolDict* dict, bool level, uint32_t duration);

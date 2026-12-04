@@ -4,9 +4,9 @@
   <img src="assets/readme/hero.svg" width="100%" alt="Pet Chip Reader for Flipper Zero. Read a pet's microchip and keep the ID offline.">
 </p>
 
-Pet Chip Reader is a standalone Flipper Zero app for reading FDX-B animal microchips. Open the app, hold the Flipper close to the chip, and let it scan. Save the ID with a pet's name and notes, or export it later.
+Pet Chip Reader is a standalone Flipper Zero app for reading FDX-B and FDX-A animal microchips. Open the app, hold the Flipper close to the chip, and let it scan. Save the ID with a pet's name and notes, or export it later.
 
-It uses the Flipper's built-in LF RFID antenna and the firmware's FDX-B decoder. Everything stays on the device. The app doesn't write to implanted chips, change registry ownership, or connect to the internet.
+It uses the Flipper's built-in LF RFID antenna and the firmware's FDX-B and FDX-A decoders. Everything stays on the device. The app doesn't write to implanted chips, change registry ownership, or connect to the internet.
 
 [Install](#install) · [Scan a pet](#scan-a-pet) · [Look up an ID](#look-up-an-id) · [Build](#build-from-source) · [Testing](docs/hardware_validation.md)
 
@@ -58,13 +58,15 @@ Scanning continues until a chip is identified or you cancel. During a scan, **Le
 
 Sound, vibration and LEDs can each be switched off in Settings. Orange pulses and 25 ms quiet beeps repeat every 300 ms while a decoder-accepted frame is recent, for at most two seconds without another exported frame. A quick read may go straight to green. Neither white nor orange measures distance or signal strength; orange is not proof of a chip until the ID turns green.
 
-The app reads **FDX-B only**, not FDX-A or HDX. Details include the full ID with leading zeros, country or manufacturer allocation, national number, animal/extra-data flags and raw decoded bytes. Temperature appears only when the chip and firmware support it. It is not a clinical measurement.
+The app reads **FDX-B** and **FDX-A**, not HDX, AVID encrypted or Trovan chips. FDX-B details include the full ID with leading zeros, country or manufacturer allocation, national number, animal/extra-data flags and raw decoded bytes. Temperature appears only when the chip and firmware support it. It is not a clinical measurement.
+
+FDX-A is the older 125 kHz FECAVA format, found mainly on older US pets. Its ID is ten hexadecimal characters, shown as the Flipper firmware renders it, with the parity bits removed. It has no country code, flags or temperature. The Momentum build's normal reader covers FDX-A. The Unleashed build's normal reader runs at 134.2 kHz, where FDX-A reads are untested; use **Advanced > Native 125k** or **Auto Detect** for FDX-A there. The `rel` meter follows FDX-B timing only and stays low for FDX-A. FDX-A support has been tested with synthetic decoder timings, not yet with a physical FDX-A chip. See [supported protocols](docs/supported_protocols.md).
 
 ## Keep a local pet record
 
 Auto save scans is on by default. A result can be saved manually through **Actions > Save / open pet profile** when autosave is off.
 
-**Saved Pets** shows pet names and large, two-line IDs. Profiles hold notes and first/last scan dates. **History** lists saved observations, newest first. **Settings > Export history** writes CSV or JSON to the SD card. Profile deletion and clearing history require confirmation; clearing history keeps the profiles.
+**Saved Pets** shows pet names and large IDs: two lines of digits for FDX-B, one line for FDX-A. Profiles hold notes and first/last scan dates. **History** lists saved observations, newest first. **Settings > Export history** writes CSV or JSON to the SD card. Profile deletion and clearing history require confirmation; clearing history keeps the profiles.
 
 All data lives under `/ext/apps_data/pet_chip_reader/`. It is plaintext and can include private pet names, notes and chip IDs. Back up this directory before changing firmware, replacing the card or deleting app data.
 
@@ -75,7 +77,8 @@ All data lives under `/ext/apps_data/pet_chip_reader/`. It is plaintext and can 
 - Names allow 32 characters; notes allow 96.
 - Dates come from the Flipper clock. An invalid clock produces an unknown date. Correcting the clock later does not repair old timestamps.
 - Checksummed, versioned files and recoverable replacements protect saved records. Corrupt files are preserved rather than silently overwritten. SD failures are reported, and unsaved changes may exist only in RAM.
-- A separate `learning.bin` stores the last 16 accepted reads with IDs and successful scanner settings, even when profile autosave is off. Reset learning in Advanced without deleting profiles or history.
+- A separate `learning.bin` stores the last 16 accepted FDX-B reads with IDs and successful scanner settings, even when profile autosave is off. FDX-A reads are not learned. Reset learning in Advanced without deleting profiles or history.
+- With FDX-A support, `pets.bin` is saved in a `PET2` format that records each chip's protocol. Older `PET1` files load unchanged. After the first save, earlier app versions report the database as unreadable and leave it untouched, so back up the directory before downgrading.
 
 See [storage and recovery](docs/architecture.md) before removing corrupt files. Display settings do not protect the underlying data from someone with access to the device or card.
 
@@ -85,7 +88,7 @@ See [storage and recovery](docs/architecture.md) before removing corrupt files. 
 
 Open [AAHA Universal Pet Microchip Lookup](https://www.aaha.org/for-veterinary-professionals/microchip-search/) on a phone or computer.
 
-Enter the complete 15-digit ID from **Details**, **Lookup** or a saved record. Keep leading zeros; omit spaces and display separators. Use the decimal ID, not raw hexadecimal bytes. Follow the registry information AAHA returns. A veterinarian or local recovery service can help when it finds no match.
+Enter the complete ID from **Details**, **Lookup** or a saved record. For FDX-B, enter all 15 digits, keep leading zeros and omit spaces and display separators; use the decimal ID, not raw hexadecimal bytes. For FDX-A, enter the 10-character ID as shown. Follow the registry information AAHA returns. A veterinarian or local recovery service can help when it finds no match.
 
 The app's Lookup screen shows this same URL for manual entry. It does not make a network request. A chip ID contains no owner contact details, and a lookup result does not establish ownership.
 
@@ -116,9 +119,10 @@ Native RF operation remains experimental. The pinned HAL calculates about **1344
 | Check | Evidence |
 | --- | --- |
 | Real FDX-B pet chip | Read successfully several times at 125 kHz |
+| Real FDX-A pet chip | Not tested |
 | Device UI and lifecycle | Settings, automatic switching, cancellation, restart and exit checked on Momentum d3f89dfe |
-| Decoder logic | Synthetic timings through the pinned firmware decoder, including CRC/control-bit rejection |
-| Local data | Host tests for parsing, profiles, history, exports, learning and storage failures |
+| Decoder logic | Synthetic timings through the pinned firmware FDX-B and FDX-A decoders, including CRC/control-bit and FDX-A parity rejection |
+| Local data | Host tests for parsing, profiles, history, PET1/PET2 storage, exports, learning and storage failures |
 | Build | Momentum mntm-012 SDK, API 87.1, strict import checking |
 
 Physical carrier frequency, field amplitude, comparative detection rate and repeatable range have not been measured. Native/firmware parity has not been established, and the reviewer reports native failure. No range or speed improvement is claimed for the new Unleashed app path. See the [hardware test record](docs/hardware_validation.md).
@@ -188,7 +192,7 @@ These are actual Momentum device captures from a separate **documentation-only b
 | Saved Pets | Select a name or ID to view a profile. Its large ID respects Show full ID. **Left / Back** returns to the list; **Right / Actions** opens profile actions. |
 | Profile actions | **Details / dates / notes**, **Edit pet name** (32 characters), **Edit notes** (96 characters), **AAHA lookup URL**, **Delete profile + its scans**. Keyboard save applies edits; Back cancels. Empty names/notes are allowed. |
 | History | Select a saved ID, newest first, to open Details with **This scan**, the observation timestamp. Back returns to History. |
-| Details | Scroll through protocol, ID, country/manufacturer allocation, national number, Animal and Extra-data flags, extra bytes and raw decoded bytes (not an RF frame). Applicable recognized live temperature is not clinical data and is not reconstructed from saved history. Saved profiles add first/last dates and notes. |
+| Details | Scroll through protocol, ID and raw decoded bytes (not an RF frame). FDX-B adds country/manufacturer allocation, national number, Animal and Extra-data flags and extra bytes; applicable recognized live temperature is not clinical data and is not reconstructed from saved history. FDX-A has no further fields. Saved profiles add first/last dates and notes. |
 | Lookup | Displays the full ID and AAHA URL for manual entry on another device. No network lookup or ownership verification happens on Flipper. |
 
 See the [scan controls](docs/ui.md#home-scanning-and-results) and [profile/detail reference](docs/ui.md#saved-pets-history-and-decoded-details).
@@ -237,11 +241,11 @@ Auto Detect starts with learned settings, or the target's firmware reader when c
 
 | Menu or dialog | Options and effect |
 | --- | --- |
-| Export history | **Export CSV** writes `export.csv`; **Export JSON** writes `export.json` under `/ext/apps_data/pet_chip_reader/`, replacing the previous export of that type. The result shows the path or error. IDs/raw bytes are strings; date 0 means unknown. Exports contain private names/notes. |
+| Export history | **Export CSV** writes `export.csv`; **Export JSON** writes `export.json` under `/ext/apps_data/pet_chip_reader/`, replacing the previous export of that type. The result shows the path or error. Each row names its protocol; IDs/raw bytes are strings; date 0 means unknown. Exports contain private names/notes. |
 | Delete profile + its scans | **Left / Cancel** or Back keeps records; **Right / Delete** removes the selected profile and all its observations. Cannot be undone. |
 | Clear scan history | **Left / Cancel** or Back keeps records; **Right / Delete** removes all observations, retaining profiles. Cannot be undone. |
 | Reset learned preferences | **Left / Cancel** or Back cancels; **Right / Reset** resets the separate learned scan order without deleting profiles/history. A failed save reports a RAM-only reset; old preferences may return on restart. |
-| Help / storage status | Explains FDX-B-only support, close/still scanning, native/adaptive limitations, timing, 48-profile/128-observation/16-learning capacities, offline lookup and current storage status. |
+| Help / storage status | Explains FDX-B and FDX-A support (no HDX), close/still scanning, native/adaptive limitations, timing, 48-profile/128-observation/16-learning capacities, offline lookup and current storage status. |
 
 Save errors are reported. Failed deletion saves retain existing records. Display switches are not access controls; other screens and SD files can still expose private data. See [editing, exports and confirmations](docs/ui.md#editing-exports-and-confirmations).
 

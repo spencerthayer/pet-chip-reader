@@ -17,9 +17,34 @@ static void decimal_digits(char* out, uint64_t value, unsigned digits) {
     }
 }
 
-bool pet_tag_parse(PetTag* tag, const uint8_t* raw, size_t size) {
-    if(!tag || !raw || size != PET_RAW_SIZE) return false;
-    memcpy(tag->raw, raw, PET_RAW_SIZE);
+size_t pet_protocol_size(uint8_t protocol) {
+    if(protocol == PetProtocolFdxB) return PET_RAW_SIZE;
+    return protocol == PetProtocolFdxA ? PET_FDXA_SIZE : 0;
+}
+
+const char* pet_protocol_name(uint8_t protocol) {
+    if(protocol == PetProtocolFdxB) return "FDX-B";
+    return protocol == PetProtocolFdxA ? "FDX-A" : "Unknown";
+}
+
+static bool chip_valid(const PetChip* chip) {
+    size_t size = pet_protocol_size(chip->protocol);
+    if(!size) return false;
+    for(size_t i = size; i < PET_RAW_SIZE; ++i)
+        if(chip->raw[i]) return false;
+    return true;
+}
+
+bool pet_tag_parse(PetTag* tag, const PetChip* chip) {
+    if(!tag || !chip || !chip_valid(chip)) return false;
+    memset(tag, 0, sizeof(*tag));
+    tag->chip = *chip;
+    const uint8_t* raw = chip->raw;
+    if(chip->protocol == PetProtocolFdxA) {
+        /* Bit 7 of each byte is odd parity. Firmware and Proxmark show the other 35 bits as 10 hex digits. */
+        for(unsigned i = 0; i < PET_FDXA_SIZE; ++i) snprintf(tag->id + 2 * i, 3, "%02X", raw[i] & 0x7F);
+        return true;
+    }
     tag->national = bits_le(raw, 0, 38);
     tag->code = (uint16_t)bits_le(raw, 38, 10);
     tag->extra = bits_le(raw, 48, 1) != 0;
@@ -44,26 +69,27 @@ void pet_database_init(PetDatabase* db) {
     db->settings[PetAutoResume] = false;
 }
 
-static bool same_id(const uint8_t* a, const uint8_t* b) {
-    /* Temperature and extra fields may change, but they do not identify a different animal. */
-    return memcmp(a, b, 6) == 0;
+static bool same_id(const PetChip* a, const PetChip* b) {
+    /* FDX-B temperature and extra fields may change, but they do not identify a different animal. */
+    return a->protocol == b->protocol &&
+           memcmp(a->raw, b->raw, a->protocol == PetProtocolFdxB ? 6 : PET_FDXA_SIZE) == 0;
 }
 
-int pet_profile_find(const PetDatabase* db, const uint8_t* raw) {
+int pet_profile_find(const PetDatabase* db, const PetChip* chip) {
     for(unsigned i = 0; i < db->profile_count; ++i)
-        if(same_id(db->profiles[i].raw, raw)) return (int)i;
+        if(same_id(&db->profiles[i].chip, chip)) return (int)i;
     return -1;
 }
 
-bool pet_record(PetDatabase* db, const uint8_t* raw, uint32_t timestamp) {
-    int index = pet_profile_find(db, raw);
+bool pet_record(PetDatabase* db, const PetChip* chip, uint32_t timestamp) {
+    int index = pet_profile_find(db, chip);
     if(index < 0) {
         if(db->profile_count == PET_PROFILE_MAX) return false;
         index = db->profile_count++;
         memset(&db->profiles[index], 0, sizeof(PetProfile));
     }
     PetProfile* profile = &db->profiles[index];
-    memcpy(profile->raw, raw, PET_RAW_SIZE);
+    profile->chip = *chip;
     if(timestamp) {
         if(!profile->first || timestamp < profile->first) profile->first = timestamp;
         if(timestamp > profile->last) profile->last = timestamp;
@@ -73,7 +99,7 @@ bool pet_record(PetDatabase* db, const uint8_t* raw, uint32_t timestamp) {
         --db->history_count;
     }
     PetHistory* entry = &db->history[db->history_count++];
-    memcpy(entry->raw, raw, PET_RAW_SIZE);
+    entry->chip = *chip;
     entry->timestamp = timestamp;
     return true;
 }
@@ -82,7 +108,7 @@ void pet_profile_delete(PetDatabase* db, uint16_t index) {
     if(index >= db->profile_count) return;
     uint16_t out = 0;
     for(unsigned i = 0; i < db->history_count; ++i) {
-        if(!same_id(db->history[i].raw, db->profiles[index].raw))
+        if(!same_id(&db->history[i].chip, &db->profiles[index].chip))
             db->history[out++] = db->history[i];
     }
     db->history_count = out;
@@ -247,15 +273,16 @@ bool pet_learning_decode(PetLearning* learning, const uint8_t* in, size_t size) 
     return true;
 }
 
-#define PROFILE_DISK_SIZE (PET_RAW_SIZE + PET_NAME_SIZE + PET_NOTES_SIZE + 8)
-#define HISTORY_DISK_SIZE (PET_RAW_SIZE + 4)
+/* PET2 prefixes every payload with its protocol byte. Legacy PET1 payloads are FDX-B. */
+#define CHIP_DISK_SIZE (1 + PET_RAW_SIZE)
+#define PROFILE_TAIL_SIZE (PET_NAME_SIZE + PET_NOTES_SIZE + 8)
 
 size_t pet_store_encode(const PetDatabase* db, uint8_t* out, size_t capacity) {
     if(db->profile_count > PET_PROFILE_MAX || db->history_count > PET_HISTORY_MAX) return 0;
-    size_t size = 24 + db->profile_count * PROFILE_DISK_SIZE +
-                  db->history_count * HISTORY_DISK_SIZE;
+    size_t size = 24 + db->profile_count * (CHIP_DISK_SIZE + PROFILE_TAIL_SIZE) +
+                  db->history_count * (CHIP_DISK_SIZE + 4);
     if(size > capacity) return 0;
-    memcpy(out, "PET1", 4);
+    memcpy(out, "PET2", 4);
     put32(out + 4, (uint32_t)size);
     uint16_t flags = 0;
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) flags |= db->settings[i] << i;
@@ -265,46 +292,58 @@ size_t pet_store_encode(const PetDatabase* db, uint8_t* out, size_t capacity) {
     size_t at = 24;
     for(unsigned i = 0; i < db->profile_count; ++i) {
         const PetProfile* p = &db->profiles[i];
-        memcpy(out + at, p->raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        out[at++] = p->chip.protocol;
+        memcpy(out + at, p->chip.raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
         memcpy(out + at, p->name, PET_NAME_SIZE); at += PET_NAME_SIZE;
         memcpy(out + at, p->notes, PET_NOTES_SIZE); at += PET_NOTES_SIZE;
         put32(out + at, p->first); put32(out + at + 4, p->last); at += 8;
     }
     for(unsigned i = 0; i < db->history_count; ++i) {
-        memcpy(out + at, db->history[i].raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        out[at++] = db->history[i].chip.protocol;
+        memcpy(out + at, db->history[i].chip.raw, PET_RAW_SIZE); at += PET_RAW_SIZE;
         put32(out + at, db->history[i].timestamp); at += 4;
     }
     put32(out + 8, checksum(out + 12, size - 12));
     return size;
 }
 
+static size_t get_chip(PetChip* chip, const uint8_t* in, bool legacy) {
+    chip->protocol = legacy ? PetProtocolFdxB : in[0];
+    memcpy(chip->raw, in + !legacy, PET_RAW_SIZE);
+    return PET_RAW_SIZE + !legacy;
+}
+
 bool pet_store_decode(PetDatabase* db, const uint8_t* in, size_t size) {
-    if(size < 24 || size > PET_STORE_MAX || memcmp(in, "PET1", 4) != 0 ||
+    if(size < 24 || size > PET_STORE_MAX) return false;
+    bool legacy = memcmp(in, "PET1", 4) == 0;
+    if((!legacy && memcmp(in, "PET2", 4) != 0) ||
        get32(in + 4) != size || get32(in + 8) != checksum(in + 12, size - 12)) return false;
     uint16_t flags = in[12] | (uint16_t)in[13] << 8;
     if(flags >> PET_SETTINGS_COUNT || in[14] > PET_PROFILE_MAX || in[15] > PET_HISTORY_MAX)
         return false;
     for(unsigned i = 16; i < 24; ++i) if(in[i]) return false;
-    if(size != 24u + in[14] * PROFILE_DISK_SIZE + in[15] * HISTORY_DISK_SIZE) return false;
+    size_t chip_size = legacy ? PET_RAW_SIZE : CHIP_DISK_SIZE;
+    if(size != 24u + in[14] * (chip_size + PROFILE_TAIL_SIZE) + in[15] * (chip_size + 4)) return false;
     pet_database_init(db);
     for(unsigned i = 0; i < PET_SETTINGS_COUNT; ++i) db->settings[i] = (flags >> i) & 1;
     db->profile_count = in[14]; db->history_count = in[15];
     size_t at = 24;
     for(unsigned i = 0; i < db->profile_count; ++i) {
         PetProfile* p = &db->profiles[i];
-        memcpy(p->raw, in + at, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        at += get_chip(&p->chip, in + at, legacy);
         memcpy(p->name, in + at, PET_NAME_SIZE); at += PET_NAME_SIZE;
         memcpy(p->notes, in + at, PET_NOTES_SIZE); at += PET_NOTES_SIZE;
         p->first = get32(in + at); p->last = get32(in + at + 4); at += 8;
-        if(!memchr(p->name, 0, PET_NAME_SIZE) || !memchr(p->notes, 0, PET_NOTES_SIZE) ||
-           (!p->first != !p->last) || p->first > p->last) return false;
-        for(unsigned j = 0; j < i; ++j) if(same_id(p->raw, db->profiles[j].raw)) return false;
+        if(!chip_valid(&p->chip) || !memchr(p->name, 0, PET_NAME_SIZE) ||
+           !memchr(p->notes, 0, PET_NOTES_SIZE) || (!p->first != !p->last) || p->first > p->last)
+            return false;
+        for(unsigned j = 0; j < i; ++j) if(same_id(&p->chip, &db->profiles[j].chip)) return false;
     }
     for(unsigned i = 0; i < db->history_count; ++i) {
-        memcpy(db->history[i].raw, in + at, PET_RAW_SIZE); at += PET_RAW_SIZE;
+        at += get_chip(&db->history[i].chip, in + at, legacy);
         db->history[i].timestamp = get32(in + at); at += 4;
-        int p = pet_profile_find(db, db->history[i].raw);
-        if(p < 0) return false;
+        int p = pet_profile_find(db, &db->history[i].chip);
+        if(p < 0 || !chip_valid(&db->history[i].chip)) return false;
         uint32_t t = db->history[i].timestamp;
         if(t && (t < db->profiles[p].first || t > db->profiles[p].last)) return false;
     }
@@ -329,20 +368,22 @@ static bool quoted(PetWrite write, void* ctx, const char* text, bool json) {
 
 bool pet_export(const PetDatabase* db, bool json, PetWrite write, void* ctx) {
     if(!emit(write, ctx, json ? "{\"profiles\":[\n" :
-        "type,id,raw,name,notes,first_rtc_epoch,last_rtc_epoch,scan_rtc_epoch\r\n")) return false;
+        "type,protocol,id,raw,name,notes,first_rtc_epoch,last_rtc_epoch,scan_rtc_epoch\r\n")) return false;
     for(unsigned type = 0; type < 2; ++type) {
         unsigned count = type ? db->history_count : db->profile_count;
         for(unsigned i = 0; i < count; ++i) {
-            const uint8_t* raw = type ? db->history[i].raw : db->profiles[i].raw;
-            int index = pet_profile_find(db, raw);
-            if(index < 0) return false;
+            const PetChip* chip = type ? &db->history[i].chip : &db->profiles[i].chip;
+            int index = pet_profile_find(db, chip);
+            PetTag tag;
+            if(index < 0 || !pet_tag_parse(&tag, chip)) return false;
             const PetProfile* p = &db->profiles[index];
-            PetTag tag; pet_tag_parse(&tag, raw, PET_RAW_SIZE);
+            const char* protocol = pet_protocol_name(chip->protocol);
             char hex[PET_RAW_SIZE * 2 + 1];
-            for(unsigned j = 0; j < PET_RAW_SIZE; ++j) snprintf(hex + j * 2, 3, "%02X", raw[j]);
+            size_t raw_size = pet_protocol_size(chip->protocol);
+            for(unsigned j = 0; j < raw_size; ++j) snprintf(hex + j * 2, 3, "%02X", chip->raw[j]);
             char text[160];
-            if(json) snprintf(text, sizeof(text), "%s{\"id\":\"%s\",\"raw\":\"%s\",\"name\":", i ? ",\n" : "", tag.id, hex);
-            else snprintf(text, sizeof(text), "%s,\"%s\",\"%s\",", type ? "scan" : "profile", tag.id, hex);
+            if(json) snprintf(text, sizeof(text), "%s{\"protocol\":\"%s\",\"id\":\"%s\",\"raw\":\"%s\",\"name\":", i ? ",\n" : "", protocol, tag.id, hex);
+            else snprintf(text, sizeof(text), "%s,%s,\"%s\",\"%s\",", type ? "scan" : "profile", protocol, tag.id, hex);
             if(!emit(write, ctx, text) || !quoted(write, ctx, p->name, json) ||
                !emit(write, ctx, json ? ",\"notes\":" : ",") || !quoted(write, ctx, p->notes, json)) return false;
             uint32_t stamp = type ? db->history[i].timestamp : 0;
@@ -366,10 +407,10 @@ bool pet_scan_timeout(PetScan* scan, uint32_t now, bool continuous) {
     scan->state = PetIdle;
     return true;
 }
-bool pet_scan_accept(PetScan* scan, const uint8_t* raw, bool suppress, bool resume, uint32_t now) {
+bool pet_scan_accept(PetScan* scan, const PetChip* chip, bool suppress, bool resume, uint32_t now) {
     if(scan->state != PetScanning) return false;
-    bool duplicate = suppress && scan->has_last && same_id(scan->last, raw);
-    memcpy(scan->last, raw, PET_RAW_SIZE);
+    bool duplicate = suppress && scan->has_last && same_id(&scan->last, chip);
+    scan->last = *chip;
     scan->has_last = true;
     scan->state = resume ? PetResumePending : PetResult;
     scan->resume_at = now + (duplicate ? 750 : 3000);

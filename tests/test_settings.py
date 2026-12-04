@@ -23,7 +23,7 @@ def run():
         return source[match.start():end]
 
     callbacks = "\n".join(function(name) for name in (
-        "setting_changed", "settings_enter", "show_settings", "show_advanced", "find_fdxb_protocol",
+        "setting_changed", "settings_enter", "show_settings", "show_advanced", "find_protocol",
         "stop_scan_led", "update_scan_led", "stop_worker", "notify_result", "start_scan", "show_initial",
         "save_scan_diagnostics", "persist_diagnostics", "export_diagnostics"))
     labels = re.search(r"static const char\* setting_names\[PET_SETTINGS_COUNT\] = \{.*?\};", source, re.S).group()
@@ -139,14 +139,19 @@ static void backlight_hold(PetApp* app, bool hold) { (void)app; (void)hold; }
 '''
     tests = r'''
 int main(void) {
-    const ProtocolBase fdx_a={"FDX-A",5,0,LFRFIDFeatureASK}, fdxb={"FDX-B",PET_RAW_SIZE,3,LFRFIDFeatureASK};
+    const ProtocolBase fdx_a={"FDX-A",PET_FDXA_SIZE,3,LFRFIDFeatureASK}, fdxb={"FDX-B",PET_RAW_SIZE,3,LFRFIDFeatureASK};
     const ProtocolBase invalid={"FDX-B",5,3,LFRFIDFeatureASK}, other={"Other",PET_RAW_SIZE,3,LFRFIDFeatureASK};
+    const ProtocolBase unvalidated_a={"FDX-A",PET_FDXA_SIZE,0,LFRFIDFeatureASK}, psk_a={"FDX-A",PET_FDXA_SIZE,3,2};
     const ProtocolBase* release[]={&other,&fdx_a,&fdxb};
     const ProtocolBase* development[]={&other,&invalid,&fdx_a,&fdxb};
-    assert(find_fdxb_protocol(release,3)==&fdxb);
-    assert(find_fdxb_protocol(development,4)==&fdxb);
-    assert(find_fdxb_protocol(development,3)==NULL);
-    assert(find_fdxb_protocol(release,0)==NULL);
+    const ProtocolBase* unusable_a[]={&unvalidated_a,&psk_a,&fdxb};
+    assert(find_protocol(release,3,"FDX-B",PET_RAW_SIZE)==&fdxb);
+    assert(find_protocol(development,4,"FDX-B",PET_RAW_SIZE)==&fdxb);
+    assert(find_protocol(development,3,"FDX-B",PET_RAW_SIZE)==NULL);
+    assert(find_protocol(release,0,"FDX-B",PET_RAW_SIZE)==NULL);
+    assert(find_protocol(release,3,"FDX-A",PET_FDXA_SIZE)==&fdx_a);
+    assert(find_protocol(release,3,"FDX-A",PET_RAW_SIZE)==NULL);
+    assert(find_protocol(unusable_a,3,"FDX-A",PET_FDXA_SIZE)==NULL);
     PetDatabase* db=malloc(sizeof(*db)); assert(db); pet_database_init(db);
     VariableItemList list={0}; PetApp app={.settings=&list,.db=db};
     pet_scanner_settings_init(&app.scanner_settings);

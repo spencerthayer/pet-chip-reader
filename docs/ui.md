@@ -63,7 +63,7 @@ Back from the result actions returns to the result.
 | Details | [<img src="../assets/readme/screens/details.png" width="384" alt="Scrollable decoded details for the synthetic chip">](../assets/readme/screens/details.png) |
 | Lookup | [<img src="../assets/readme/screens/lookup.png" width="384" alt="Offline AAHA lookup instructions">](../assets/readme/screens/lookup.png) |
 
-Saved Pets lists names when enabled and available, otherwise IDs. Select a pet to see its ID in large two-line digits. **Left (Back)** returns to the list; **Right (Actions)** opens all five profile options:
+Saved Pets lists names when enabled and available, otherwise IDs. Select a pet to see its ID in large digits: two lines for FDX-B, one line of hexadecimal characters for FDX-A. **Left (Back)** returns to the list; **Right (Actions)** opens all five profile options:
 
 | Profile action | Effect |
 | --- | --- |
@@ -75,9 +75,9 @@ Saved Pets lists names when enabled and available, otherwise IDs. Select a pet t
 
 History lists saved IDs newest first. Select an entry to open Details, including **This scan**, the timestamp of that observation. Back returns to History. An empty list displays **No saved profiles** or **No saved scans**.
 
-Details scrolls with Up/Down. It includes **Protocol: FDX-B**, the complete ID with leading zeros when enabled, country/manufacturer allocation, the national number, **Animal** and **Extra-data flag**, extra bytes and raw decoded bytes. Raw bytes are decoded data, not a captured RF frame. Allocation codes of 1000 or greater carry a nonstandard-ID warning. Recognized firmware temperature is shown only for an applicable live result with extra data; it is not a clinical measurement and is not reconstructed from saved profiles/history. Saved records also show first/last dates and notes, with the pet name when enabled.
+Details scrolls with Up/Down. It starts with **Protocol: FDX-B** or **Protocol: FDX-A** and the complete ID when enabled. FDX-B continues with country/manufacturer allocation, the national number, **Animal** and **Extra-data flag**, extra bytes and raw decoded bytes. Allocation codes of 1000 or greater carry a nonstandard-ID warning. Recognized firmware temperature is shown only for an applicable live FDX-B result with extra data; it is not a clinical measurement and is not reconstructed from saved profiles/history. FDX-A shows its ten hexadecimal characters and five raw decoded bytes; it has no country code, flags or temperature, and its parity bits are checked at read time but not shown in the ID. Raw bytes are decoded data, not a captured RF frame. Saved records also show first/last dates and notes, with the pet name when enabled.
 
-Lookup shows [AAHA's microchip search URL](https://www.aaha.org/for-veterinary-professionals/microchip-search/) and the complete decimal ID for manual entry on a phone or computer. Keep leading zeros and omit display separators. The Flipper performs no network request. The ID contains no owner contact details, and registry results do not establish ownership.
+Lookup shows [AAHA's microchip search URL](https://www.aaha.org/for-veterinary-professionals/microchip-search/) and the complete ID (15-digit decimal for FDX-B, 10-character hexadecimal for FDX-A) for manual entry on a phone or computer. Keep leading zeros and omit display separators. The Flipper performs no network request. The ID contains no owner contact details, and registry results do not establish ownership.
 
 ## Settings
 
@@ -137,9 +137,9 @@ Pin capture is a diagnostic for the question of whether the receive pin carries 
 
 `diagnostics.txt` keeps the latest attempt; `diagnostics-last-read.txt` separately keeps the latest validated read so a later cancellation cannot replace it. Exports use recoverable replacement and backups. Diagnostics distinguish firmware first-frame callbacks from native per-frame counts. Unavailable CRC-failure, synchronization or RSSI data stays unavailable, not a fabricated zero or quality score. Requested/calculated frequencies are not measurements. Unsupported hardware reports an error.
 
-Learning stores up to 16 accepted reads with IDs and successful scanner settings in a separate checksummed `learning.bin`, even with profile autosave Off. Corrupt preferences remain preserved/RAM-only until explicitly reset. Reset confirmation offers **Left (Cancel)** and **Right (Reset)**; a failed save reports that the reset is only in RAM and old preferences may return after restart.
+Learning stores up to 16 accepted FDX-B reads with IDs and successful scanner settings in a separate checksummed `learning.bin`, even with profile autosave Off. FDX-A reads are not learned. Corrupt preferences remain preserved/RAM-only until explicitly reset. Reset confirmation offers **Left (Cancel)** and **Right (Reset)**; a failed save reports that the reset is only in RAM and old preferences may return after restart.
 
-Strategy indices and PET1/PSC2/PLR1 storage formats are unchanged. Learned firmware-mode records accept both 125000 and 134200 Hz across firmware changes; normal scanning always uses the installed build's firmware reader. Reviewer-reported native failures remain unresolved.
+Strategy indices and PSC2/PLR1 storage formats are unchanged. `pets.bin` moves from PET1 to PET2, which adds each chip's protocol; PET1 still loads. Learned firmware-mode records accept both 125000 and 134200 Hz across firmware changes; normal scanning always uses the installed build's firmware reader. Reviewer-reported native failures remain unresolved.
 
 ## Editing, exports and confirmations
 
@@ -155,10 +155,10 @@ Strategy indices and PET1/PSC2/PLR1 storage formats are unchanged. Learned firmw
 
 The name and notes editors use the Flipper's on-screen keyboard. Empty values are allowed. Complete the keyboard's save action to apply the edit and return to the profile; Back leaves without applying the edit. Storage failures are reported, and unsaved changes may remain in RAM.
 
-**Export history** opens **Export CSV** and **Export JSON**. These export local records to `/ext/apps_data/pet_chip_reader/export.csv` or `export.json`, replacing the previous export of that type. The result displays the path or error. IDs and raw bytes are strings; timestamps are device-clock epoch seconds with 0 meaning unknown. Exported names, notes and IDs are private plaintext data.
+**Export history** opens **Export CSV** and **Export JSON**. These export local records to `/ext/apps_data/pet_chip_reader/export.csv` or `export.json`, replacing the previous export of that type. The result displays the path or error. Each row names its protocol (`FDX-B` or `FDX-A`). IDs and raw bytes are strings; timestamps are device-clock epoch seconds with 0 meaning unknown. Exported names, notes and IDs are private plaintext data.
 
 **Clear scan history** removes all saved observations but keeps profiles. **Delete profile + its scans** removes that pet and all its observations. Both dialogs offer **Left (Cancel)** and **Right (Delete)**; Back also cancels. These deletions cannot be undone. If the replacement cannot be saved, existing records are retained.
 
-**Help / storage status** explains FDX-B-only support (no FDX-A or HDX), close/still scanning, the opt-in native/adaptive tests, 30-second noncontinuous attempts, three-second auto resume, capacities and offline lookup. It also reports storage status and pending RAM changes. Set the Flipper clock before saving observations; an invalid clock produces unknown dates, and correcting the clock does not repair old records.
+**Help / storage status** explains FDX-B and FDX-A support (no HDX), where this build reads FDX-A, close/still scanning, the opt-in native/adaptive tests, 30-second noncontinuous attempts, three-second auto resume, capacities and offline lookup. It also reports storage status and pending RAM changes. Set the Flipper clock before saving observations; an invalid clock produces unknown dates, and correcting the clock does not repair old records.
 
 Production data lives under `/ext/apps_data/pet_chip_reader/`. Back it up before changing firmware, replacing the card or deleting app data. Display switches are not privacy controls. Lookup, raw bytes, notes, exports and other views can still reveal data; protect physical access to the Flipper and SD card.

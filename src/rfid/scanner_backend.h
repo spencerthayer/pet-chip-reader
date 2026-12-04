@@ -71,8 +71,10 @@ typedef struct {
 
 typedef struct PetScanner PetScanner;
 
-/* The dictionary must contain only firmware FDX-B at local protocol zero.
- * Its ownership remains with the caller. Do not access it until stop has joined.
+/* The dictionary must hold firmware FDX-B at local protocol zero. Further protocols
+ * (FDX-A) may follow; each payload must fit 11 bytes. A validated read of any of them
+ * is reported with its dictionary-local ID. Ownership remains with the caller.
+ * Do not access it until stop has joined.
  * Lifecycle methods run on the owning UI thread; status/result polling is safe. */
 PetScanner* pet_scanner_alloc(ProtocolDict* dict);
 bool pet_scanner_start(PetScanner* scanner, const PetScannerConfig* config);

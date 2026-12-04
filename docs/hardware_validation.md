@@ -73,7 +73,8 @@ Record firmware version/commit, app SHA256, chip model, reference ID, orientatio
 | Stationary reference chip, several orientations | Validated ID matches the reference, including zeroes | Not tested |
 | Restart and repeated reads | Worker restarts; automatic rescans suppress the last ID; manual restart allows it again | Not tested |
 | Result and details | Allocation code, animal/extra flags and raw bytes match reference | Not tested |
-| FDX-A or unrelated card | No false FDX-B identification | Not tested |
+| FDX-A reference chip (Momentum: Scan Pet; Unleashed: Native 125k and Scan Pet) | Ten-character ID matches a reference reader; no FDX-B identification | Not tested |
+| Unrelated card | No false FDX-B or FDX-A identification | Not tested |
 | Notification settings | Each enabled LED, vibration and sound output behaves as selected | Not tested |
 | Settings and profile edits, app restart | Saved values, first/last dates and history persist | Not tested |
 | Invalid/unset RTC | Unknown date is explicit, not a fabricated date | Not tested |

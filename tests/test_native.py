@@ -30,18 +30,23 @@ def run(firmware_repo=None, firmware="momentum"):
             sdk = ROOT / f".cache/{home}/current/sdk_headers/f7_sdk"
             if not sdk.is_dir():
                 raise SystemExit("Pinned decoder test requires the installed f7 SDK headers")
-            names = ["lib/lfrfid/protocols/protocol_fdx_b.c", "lib/lfrfid/protocols/protocol_fdx_b.h", "lib/bit_lib/bit_lib.c"]
+            names = ["lib/lfrfid/protocols/protocol_fdx_b.c", "lib/lfrfid/protocols/protocol_fdx_b.h",
+                     "lib/lfrfid/protocols/protocol_fdx_a.c", "lib/bit_lib/bit_lib.c",
+                     "lib/lfrfid/tools/fsk_demod.c", "lib/lfrfid/tools/fsk_demod.h",
+                     "lib/lfrfid/tools/fsk_ocs.c", "lib/lfrfid/tools/fsk_osc.h"]
             if firmware == "unleashed":
                 # The decoder's descriptor references a write-request formatter.
                 # Link the unmodified dependency in host tests only; no writes run.
                 names += ["lib/lfrfid/protocols/lfrfid_write_fill.h", "lib/lfrfid/protocols/lfrfid_write_fill.c"]
             for name in names:
-                output = tmp / Path(name).name
+                # FDX-A includes <lfrfid/tools/...>, which the SDK headers do not ship.
+                output = tmp / (Path(name).relative_to("lib") if "/tools/" in name else Path(name).name)
+                output.parent.mkdir(parents=True, exist_ok=True)
                 output.write_bytes(subprocess.check_output(["git", "-C", str(firmware_repo), "show", f"{pin}:{name}"]))
                 if output.suffix == ".c":
                     sources.append(output)
             flags += ["-DPET_REAL_FDXB", "-I", str(sdk), "-I", str(sdk / "lib"),
-                      "-I", str(sdk / "lib/bit_lib"), "-I", str(sdk / "lib/lfrfid/protocols")]
+                      "-I", str(sdk / "lib/bit_lib"), "-I", str(sdk / "lib/lfrfid/protocols"), "-I", str(tmp)]
         executable = tmp / "test_native_scanner"
         for target in (("momentum", "unleashed") if firmware == "momentum" else ("unleashed",)):
             defines = ["-DPET_FIRMWARE_UNLEASHED"] if target == "unleashed" else []
